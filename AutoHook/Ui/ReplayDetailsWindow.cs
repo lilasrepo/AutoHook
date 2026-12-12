@@ -30,7 +30,7 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
     }
 
     public ReplayDetailsWindow(FishingReplay replay, DateTime? initialTime) : base($"Replay: {Path.GetFileName(replay.SourcePath)}###{replay.SourcePath}") {
-        Service.WindowSystem.AddWindow(this);
+        WindowsService.Get().WindowSystem.AddWindow(this);
         Size = (ImGui.GetMainViewport().Size - new Vector2(150, 150)) / ImGuiHelpers.GlobalScale;
         SizeCondition = ImGuiCond.FirstUseEver;
 
@@ -45,7 +45,7 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
             SeekTo(_playTime);
     }
 
-    public void Dispose() => Service.WindowSystem.RemoveWindow(this);
+    public void Dispose() => WindowsService.Get().WindowSystem.RemoveWindow(this);
 
     public override void Draw() {
         if (!IsOpen)
@@ -76,7 +76,7 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
                 DrawWorldStatePanel();
         }
         catch (Exception e) {
-            Svc.Log.Error($"[ReplayDetails] {e.Message}");
+            IPluginLog.Get().Error($"[ReplayDetails] {e.Message}");
         }
     }
 
@@ -220,7 +220,7 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
         if (!string.IsNullOrEmpty(_replay.Metadata.PresetName))
             ImGui.Text($"Preset: {_replay.Metadata.PresetName}");
         if (_replay.Metadata.TerritoryId != 0)
-            ImGui.Text($"Territory: {(_replay.Metadata.TerritoryId == 0 ? "-" : Sheets.GetRow<TerritoryType>(_replay.Metadata.TerritoryId).PlaceName.Value.Name.ToString())}");
+            ImGui.Text($"Territory: {(_replay.Metadata.TerritoryId == 0 ? "-" : TerritoryType.GetRow(_replay.Metadata.TerritoryId).PlaceName.Value.Name.ToString())}");
 
         var hasSnapshot = !string.IsNullOrEmpty(_replay.Metadata.PresetSnapshotJson);
         using (ImRaii.Disabled(!hasSnapshot)) {
@@ -258,8 +258,8 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
                 ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 100.Scaled());
                 ImGui.TableSetupColumn("Context");
                 ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 140.Scaled());
+                ImGui.TableSetupColumn("Ok", ImGuiTableColumnFlags.WidthFixed, 36.Scaled());
                 ImGui.TableSetupColumn("Detail");
-                ImGui.TableSetupColumn("Conditions");
                 ImGui.TableHeadersRow();
 
                 foreach (var d in decisions) {
@@ -275,17 +275,9 @@ public sealed class ReplayDetailsWindow : Window, IDisposable {
                     ImGui.TableNextColumn();
                     ImGui.Text(d.Action);
                     ImGui.TableNextColumn();
-                    ImGui.TextWrapped(string.IsNullOrEmpty(d.Detail) ? "-" : d.Detail);
+                    ImGui.TextColored(d.Success ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed, d.Success ? "Y" : "N");
                     ImGui.TableNextColumn();
-                    if (d.ConditionResults.Count == 0) {
-                        ImGui.TextDisabled("-");
-                    }
-                    else {
-                        foreach (var (label, result) in d.ConditionResults) {
-                            var color = result ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed;
-                            ImGui.TextColored(color, $"{label}: {(result ? "T" : "F")}");
-                        }
-                    }
+                    ImGui.TextWrapped(string.IsNullOrEmpty(d.Detail) ? "-" : d.Detail);
                 }
             }
         }

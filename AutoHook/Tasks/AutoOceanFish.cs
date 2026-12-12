@@ -1,4 +1,3 @@
-using clib.Extensions;
 using clib.TaskSystem;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
@@ -6,7 +5,7 @@ using System.Numerics;
 
 namespace AutoHook.Tasks;
 
-public sealed class AutoOceanFish(FishingManager fishingManager, uint zoneIndex) : TaskBase {
+public sealed class AutoOceanFish(uint zoneIndex) : TaskBase {
     public uint ZoneIndex { get; } = zoneIndex;
     private static readonly Random Rng = new();
 
@@ -16,28 +15,25 @@ public sealed class AutoOceanFish(FishingManager fishingManager, uint zoneIndex)
         new("Right", -7.25f, -7f, 6.711f, -11f, 3.5f),
     ];
 
-    private static WorldState Ws => Service.WorldState;
+    private static WorldState Ws => WorldState.Get();
 
-    protected override async Task Execute() {
-        using var scope = BeginScope(nameof(AutoOceanFish));
-        var walk = ZoneIndex == 0 && Service.Configuration.AOF_WalkToRailing;
-        Service.PrintDebug($"[AutoOceanFish] Task execute zone={ZoneIndex + 1}, walkToRailing={walk}");
+    protected override Task Execute() => RunZone(this, ZoneIndex);
+
+    // shared with OceanTripTask, which runs the on-board part itself instead of handing off to a separate task
+    public static async Task RunZone(TaskBase host, uint zoneIndex) {
+        using var scope = host.BeginScope(nameof(AutoOceanFish));
+        var walk = zoneIndex == 0 && (host is OceanTripTask || Configuration.C.AOF_WalkToRailing);
 
         if (walk) {
-            Status = "Walking to railing";
-            Service.PrintDebug("[AutoOceanFish] Walking to railing");
-            await WalkToRailing();
-            if (ShouldCancelMovement()) {
-                Service.PrintDebug("[AutoOceanFish] Aborting after walk");
+            host.Status = "Walking to railing";
+            await WalkToRailing(host);
+            if (ShouldCancelMovement())
                 return;
-            }
         }
 
-        Status = "Starting fishing";
-        await WaitUntil(() => Service.WorldState.Fishing.CanFish, "WaitForCanFish", checkFrequency: 50);
-        Service.PrintDebug("[AutoOceanFish] Calling StartFishing");
-        fishingManager.StartFishing();
-        Service.PrintDebug("[AutoOceanFish] StartFishing returned");
+        host.Status = "Starting fishing";
+        await host.WaitUntil(() => WorldState.Get().Fishing.CanFish, "WaitForCanFish", checkFrequency: 50);
+        FishingSessionManager.Get().StartFishing();
     }
 
     // https://github.com/Knightmore/Henchman/blob/4aa8cf33b6164536acca81afefa0df5da6740e89/Henchman/Features/OnABoat/OnABoat.cs#L120
@@ -47,36 +43,70 @@ public sealed class AutoOceanFish(FishingManager fishingManager, uint zoneIndex)
         return ValidFishingRegions[2].Sample(Rng);
     }
 
-    private async Task WalkToRailing() {
-        using var scope = BeginScope(nameof(WalkToRailing));
+    private static async Task WalkToRailing(TaskBase host) {
+        using var scope = host.BeginScope(nameof(WalkToRailing));
         var position = GetFishingPosition();
         var rotation = position.X > 0 ? 1.5f : -1.5f;
-        await MoveToDirectly(position, () => Player.DistanceTo(position) < 0.25f || ShouldCancelMovement());
+        await host.MoveToDirectly(position, () => Player.DistanceTo(position) < 0.25f || ShouldCancelMovement());
+        await PushToRailing(host);
         unsafe {
-            Svc.ClientState.LocalPlayer?.Character->SetRotation(rotation);
+            IObjectTable.Get().LocalPlayer?.Character->SetRotation(rotation);
         }
-        await AvoidStacking(rotation);
+        await AvoidStacking(host, rotation);
+    }
+
+    private static async Task PushToRailing(TaskBase host) {
+        using var scope = host.BeginScope(nameof(PushToRailing));
+        if (ShouldCancelMovement())
+            return;
+
+        var start = Player.Position;
+        await MoveUntilBlocked(host, start with { X = start.X + MathF.Sign(start.X) * 3f });
+    }
+
+    private static async Task MoveUntilBlocked(TaskBase host, Vector3 target) {
+        var startedAt = DateTime.Now;
+        var lastPos = Player.Position;
+        var lastProgressAt = startedAt;
+
+        await host.MoveToDirectly(target, () => {
+            if (ShouldCancelMovement() || Player.DistanceTo(target) < 0.1f)
+                return true;
+            var now = DateTime.Now;
+            if (now - startedAt > TimeSpan.FromSeconds(1.5)) // timeout after this regardless
+                return true;
+            var pos = Player.Position;
+            if (Vector3.Distance(pos, lastPos) > 0.02f) { // might need tweaking
+                lastPos = pos;
+                lastProgressAt = now;
+                return false;
+            }
+            return now - lastProgressAt > TimeSpan.FromMilliseconds(250); // stuck window
+        });
     }
 
     private const float MinFishingSpotDistance = 0.6f;
     private const float NudgeStepDistance = 1.2f;
-    private async Task AvoidStacking(float rotation, int maxAttempts = 3) {
-        using var scope = BeginScope(nameof(AvoidStacking));
+    private static async Task AvoidStacking(TaskBase host, float rotation, int maxAttempts = 3) {
+        using var scope = host.BeginScope(nameof(AvoidStacking));
         for (var attempt = 0; attempt < maxAttempts; attempt++) {
-            var blockers = Svc.Objects.OfType<IPlayerCharacter>().Where(x => x.EntityId != Player.Object?.GameObjectId).Where(x => Vector3.Distance(Player.Position, x.Position) < MinFishingSpotDistance).ToList();
+            var blockers = IObjectTable.Get().OfType<IPlayerCharacter>().Where(x => x.EntityId != Player.Object?.GameObjectId).Where(x => Vector3.Distance(Player.Position, x.Position) < MinFishingSpotDistance).ToList();
             if (blockers.Count == 0) return;
 
+            // slide along the railing rather than away from it
             var centroid = blockers.Aggregate(Vector3.Zero, (sum, x) => sum + x.Position) / blockers.Count;
-            var away = Player.Position - centroid;
-            if (away.LengthSquared() < 0.01f) away = new Vector3(1, 0, 0);
+            var awayZ = Player.Position.Z - centroid.Z;
+            var dir = MathF.Abs(awayZ) < 0.05f ? (Rng.Next(2) == 0 ? -1f : 1f) : MathF.Sign(awayZ);
 
             var onLeft = Player.Position.X > 0;
-            var step = Player.Position + Vector3.Normalize(away) * NudgeStepDistance;
+            var step = Player.Position with { Z = Player.Position.Z + dir * NudgeStepDistance };
             ClampToValidFishingRegions(ref step, onLeft);
+            step.X = Player.Position.X; // keep our railing depth, only the Z clamp matters here
 
-            await MoveToDirectly(step, () => Player.DistanceTo(step) < 0.1f || ShouldCancelMovement());
+            await MoveUntilBlocked(host, step);
+            await PushToRailing(host);
             unsafe {
-                Svc.ClientState.LocalPlayer?.Character->SetRotation(rotation);
+                IObjectTable.Get().LocalPlayer?.Character->SetRotation(rotation);
             }
         }
     }
@@ -98,7 +128,7 @@ public sealed class AutoOceanFish(FishingManager fishingManager, uint zoneIndex)
     }
 
     private static bool ShouldCancelMovement()
-        => !Service.Configuration.PluginEnabled || Ws.Fishing.FishingState is not Api13FishingState.None || Ws.OceanFishing.TimeLeftInZone != 0 && Ws.OceanFishing.TimeLeftInZone < Ws.OceanFishing.ZoneTimeMax - 5;
+        => !Configuration.C.PluginEnabled || Ws.Fishing.FishingState is not Api13FishingState.None || Ws.OceanFishing.TimeLeftInZone != 0 && Ws.OceanFishing.TimeLeftInZone < Ws.OceanFishing.ZoneTimeMax - 5;
 }
 
 internal readonly record struct FishingSpotRegion(string Name, float MinX, float MaxX, float Y, float MinZ, float MaxZ) {

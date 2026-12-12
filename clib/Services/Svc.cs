@@ -82,8 +82,8 @@ public class Svc {
             try {
                 await DisposeObjectAsync(s).ConfigureAwait(false);
             }
-            catch {
-                IPluginLog.Get().Error($"[{nameof(Svc)}] Failed disposal of {s.GetType().FullName}");
+            catch (Exception ex) {
+                IPluginLog.Get().Error(ex, $"[{nameof(Svc)}] Failed disposal of {s.GetType().FullName}");
             }
         }
 
@@ -147,10 +147,32 @@ public class Svc {
         loaded = null!;
         if (Interface.ConfigFile is not { Exists: true } file)
             return false;
-        if (JsonConvert.DeserializeObject(File.ReadAllText(file.FullName), type) is not IPluginConfiguration config)
+
+        string json;
+        try {
+            json = File.ReadAllText(file.FullName);
+        }
+        catch (Exception ex) {
+            IPluginLog.Get().Error(ex, $"[{nameof(Svc)}] Failed to read config file");
+            return false;
+        }
+
+        var jsonMigrated = ConfigHelper.RunJsonMigrationChain(json, type, assembly, out json);
+
+        IPluginConfiguration? config;
+        try {
+            config = JsonConvert.DeserializeObject(json, type, ConfigHelper.DefaultPluginConfigLoadSettings) as IPluginConfiguration;
+        }
+        catch (Exception ex) {
+            IPluginLog.Get().Error(ex, $"[{nameof(Svc)}] Failed to deserialize config");
+            return false;
+        }
+
+        if (config is null)
             return false;
 
-        if (ConfigHelper.RunMigrationChain(config, assembly, out var final))
+        var objectMigrated = ConfigHelper.RunMigrationChain(config, assembly, out var final);
+        if (jsonMigrated || objectMigrated)
             SavePluginConfig(final);
 
         loaded = final;

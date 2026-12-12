@@ -1,5 +1,3 @@
-using ECommons.ImGuiMethods;
-using AutoHook.Conditions;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
@@ -18,33 +16,31 @@ public class SubTabExtra {
         var extraCfg = _preset.ExtraCfg;
 
         DrawHeader(extraCfg);
-
-        if (extraCfg.Enabled || Service.Configuration.DontHideOptionsDisabled)
-            DrawBody(extraCfg);
+        DrawBody(extraCfg);
     }
 
     public static void DrawHeader(ExtraConfig config) {
         ImGui.Spacing();
         if (DrawUtil.Checkbox(UIStrings.Enable_Extra_Configs, ref config.Enabled)) {
             if (config.Enabled) {
-                if (_preset.IsGlobal && (Service.Configuration.HookPresets.SelectedPreset?.ExtraCfg.Enabled ?? false)) {
-                    Service.Configuration.HookPresets.SelectedPreset.ExtraCfg.Enabled = false;
+                if (_preset.IsGlobal && (Configuration.C.HookPresets.SelectedPreset?.ExtraCfg.Enabled ?? false)) {
+                    Configuration.C.HookPresets.SelectedPreset.ExtraCfg.Enabled = false;
                 }
                 else if (!_preset.IsGlobal) {
-                    Service.Configuration.HookPresets.DefaultPreset.ExtraCfg.Enabled = false;
+                    Configuration.C.HookPresets.DefaultPreset.ExtraCfg.Enabled = false;
                 }
             }
         }
 
         if (!_preset.IsGlobal) {
-            if (Service.Configuration.HookPresets.DefaultPreset.ExtraCfg.Enabled && !config.Enabled)
+            if (Configuration.C.HookPresets.DefaultPreset.ExtraCfg.Enabled && !config.Enabled)
                 ImGui.TextColored(ImGuiColors.DalamudViolet, UIStrings.Global_Extra_Being_Used);
             else if (!config.Enabled)
                 ImGui.TextColored(ImGuiColors.ParsedBlue, UIStrings.SubExtra_Disabled);
         }
         else {
-            if (Service.Configuration.HookPresets.SelectedPreset?.ExtraCfg.Enabled ?? false)
-                ImGui.TextColored(ImGuiColors.DalamudViolet, string.Format(UIStrings.Custom_Extra_Being_Used, Service.Configuration.HookPresets.SelectedPreset.PresetName));
+            if (Configuration.C.HookPresets.SelectedPreset?.ExtraCfg.Enabled ?? false)
+                ImGui.TextColored(ImGuiColors.DalamudViolet, string.Format(UIStrings.Custom_Extra_Being_Used, Configuration.C.HookPresets.SelectedPreset.PresetName));
             else if (!config.Enabled)
                 ImGui.TextColored(ImGuiColors.ParsedBlue, UIStrings.SubExtra_Disabled);
         }
@@ -53,7 +49,7 @@ public class SubTabExtra {
     }
 
     public static void DrawBody(ExtraConfig config) {
-        using var item = ImRaii.Child("###ExtraItems", new Vector2(0, 0), true);
+        using var item = ImRaii.Child("###ExtraItems", new Vector2(0, 0), false);
         using (ImRaii.Group()) {
             ImGui.TextColored(ImGuiColors.DalamudYellow, UIStrings.BaitPresetPriorityWarning);
 
@@ -61,9 +57,10 @@ public class SubTabExtra {
 
             DrawUtil.DrawCheckboxTree(UIStrings.ForceBaitSwap, ref config.ForceBaitSwap,
                 () => {
+                    DrawUtil.Branch();
                     DrawUtil.TextV(UIStrings.SelectBaitStartFishing);
-                    DrawUtil.DrawComboSelector(GameRes.Baits, bait => $"[#{bait.Id}] {bait.Name}",
-                        config.ForcedBaitId <= 0 ? UIStrings.None : Sheets.GetRow<Item>((uint)config.ForcedBaitId).Name.ToString(),
+                    DrawUtil.DrawComboSelector(FishBaitCatalog.Get().Baits, bait => $"[#{bait.Id}] {bait.Name}",
+                        config.ForcedBaitId <= 0 ? UIStrings.None : Item.GetRow((uint)config.ForcedBaitId).Name.ToString(),
                         bait => config.ForcedBaitId = bait.Id);
                 }
             );
@@ -84,16 +81,16 @@ public class SubTabExtra {
     }
 
     private static void DrawAutoOceanFish(ExtraConfig config) {
-        if (!Service.Configuration.AutoOceanFish) {
+        if (!Configuration.C.AutoOceanFish) {
             ImGui.TextColored(ImGuiColors.ParsedGrey, "Enable Auto ocean fishing in Settings to use this.");
             return;
         }
 
         var enabled = config.AutoOceanFishEnabled;
         using (ImRaii.PushId("AutoOceanFish")) {
-            if (DrawUtil.DrawCheckboxHeader(UIStrings.UseWithOceanFishing, ref enabled, ImGuiTreeNodeFlags.DefaultOpen, () => {
+            if (DrawUtil.DrawCheckboxHeader(UIStrings.UseWithOceanFishing, ref enabled, ImGuiTreeNodeFlags.None, () => {
                 if (DrawUtil.Checkbox(UIStrings.UseForAllZoneTimes, ref config.AutoOceanFishAllStops)) {
-                    Service.Save();
+                    Configuration.Save();
                 }
 
                 if (!config.AutoOceanFishAllStops) {
@@ -109,7 +106,7 @@ public class SubTabExtra {
                             if (ImGui.Selectable(OceanStopUtil.FormatStopLabel(stop.SpotId, stop.TimeId), stop.SpotId == selected.SpotId && stop.TimeId == selected.TimeId)) {
                                 config.AutoOceanFishSpotId = stop.SpotId;
                                 config.AutoOceanFishTimeId = stop.TimeId;
-                                Service.Save();
+                                Configuration.Save();
                             }
                         }
                     }
@@ -122,7 +119,7 @@ public class SubTabExtra {
                 config.AutoOceanFishConditionSet = ConditionUi.DrawConditionSet(UIStrings.When, config.AutoOceanFishConditionSet, ConditionScope.Hook, showAdvanced: true);
             })) {
                 config.AutoOceanFishEnabled = enabled;
-                Service.Save();
+                Configuration.Save();
             }
         }
     }
@@ -137,30 +134,30 @@ public class SubTabExtra {
         if (ImGui.Selectable(UIStrings.OceanFishGoal_Points, config.AutoOceanFishGoal == OceanFishGoalKind.Points)) {
             config.AutoOceanFishGoal = OceanFishGoalKind.Points;
             config.AutoOceanFishGoalId = 0;
-            Service.Save();
+            Configuration.Save();
         }
 
         if (ImGui.Selectable(UIStrings.OceanFishGoal_Legendary, config.AutoOceanFishGoal == OceanFishGoalKind.Legendary)) {
             config.AutoOceanFishGoal = OceanFishGoalKind.Legendary;
             config.AutoOceanFishGoalId = 0;
-            Service.Save();
+            Configuration.Save();
         }
 
         if (ImGui.Selectable(UIStrings.OceanFishGoal_Levelling, config.AutoOceanFishGoal == OceanFishGoalKind.Levelling)) {
             config.AutoOceanFishGoal = OceanFishGoalKind.Levelling;
             config.AutoOceanFishGoalId = 0;
-            Service.Save();
+            Configuration.Save();
         }
 
         ImGui.Separator();
         ImGui.TextDisabled(UIStrings.OceanFishGoal_Achievements);
         foreach (var def in OceanGoalCatalog.Achievements.OrderBy(a => a.AchievementId)) {
-            var name = Sheets.GetRow<Achievement>(def.AchievementId).Name.ToString();
+            var name = Achievement.GetRow(def.AchievementId).Name.ToString();
             var selected = config.AutoOceanFishGoal == OceanFishGoalKind.Achievement && config.AutoOceanFishGoalId == def.AchievementId;
             if (ImGui.Selectable(name, selected)) {
                 config.AutoOceanFishGoal = OceanFishGoalKind.Achievement;
                 config.AutoOceanFishGoalId = def.AchievementId;
-                Service.Save();
+                Configuration.Save();
             }
         }
     }
@@ -168,16 +165,16 @@ public class SubTabExtra {
     private static string FormatGoalLabel(OceanFishGoalKind kind, uint goalId) => kind switch {
         OceanFishGoalKind.Legendary => UIStrings.OceanFishGoal_Legendary,
         OceanFishGoalKind.Levelling => UIStrings.OceanFishGoal_Levelling,
-        OceanFishGoalKind.Achievement => Sheets.GetRow<Achievement>(goalId).Name.ToString(),
+        OceanFishGoalKind.Achievement => Achievement.GetRow(goalId).Name.ToString(),
         _ => UIStrings.OceanFishGoal_Points,
     };
 
     private static void DrawTriggers(ExtraConfig config) {
-        DrawUtil.TextV(ImGuiColors.DalamudYellow, UIStrings.SwapStopRules);
+        ImGui.TextV(ImGuiColors.DalamudYellow, UIStrings.SwapStopRules);
 
         ImGui.SameLine();
         var newlyAddedIndex = -1;
-        if (ImGuiEx.SmallIconButton(FontAwesomeIcon.Plus)) {
+        if (ImGui.SmallIconButton(FontAwesomeIcon.Plus)) {
             newlyAddedIndex = config.Triggers.Count;
             config.Triggers.Add(new ExtraTrigger {
                 ConditionSet = new ConditionSet(),
@@ -185,9 +182,9 @@ public class SubTabExtra {
                 SwapBait = false,
                 StopAction = ExtraStopAction.None,
             });
-            Service.Save();
+            Configuration.Save();
         }
-        DrawUtil.HoveredTooltip(UIStrings.Add);
+        ImGui.TooltipOnHover(UIStrings.Add);
 
         for (var i = 0; i < config.Triggers.Count; i++) {
             var trig = config.Triggers[i];
@@ -204,88 +201,51 @@ public class SubTabExtra {
                     ImGui.SameLine(0, 3.Scaled());
                     if (ImGuiComponents.IconButton(FontAwesomeIcon.Trash)) {
                         config.Triggers.RemoveAt(i);
-                        Service.Save();
+                        Configuration.Save();
                         removed = true;
                     }
-                    DrawUtil.HoveredTooltip(UIStrings.Delete);
+                    ImGui.TooltipOnHover(UIStrings.Delete);
                 });
 
                 if (removed)
                     return;
 
                 ImGui.Separator();
-                ImGui.Indent(20.Scaled());
-                var startFishing = trig.StartFishing;
-                DrawUtil.DrawCheckboxTree("Start Fishing", ref startFishing, null);
-                trig.StartFishing = startFishing;
-
-                var reduceFish = trig.ReduceFish;
-                DrawUtil.DrawCheckboxTree(UIStrings.AetherialReduction_ReduceFish, ref reduceFish, null,
-                    UIStrings.AetherialReduction_ReduceFishHelp);
-                trig.ReduceFish = reduceFish;
+                using var actions = DrawUtil.BeginBranches(indent: true);
+                DrawUtil.DrawCheckboxTree("Start Fishing", ref trig.StartFishing);
+                DrawUtil.DrawCheckboxTree(UIStrings.AetherialReduction_ReduceFish, ref trig.ReduceFish, null, UIStrings.AetherialReduction_ReduceFishHelp);
 
                 var stopEnabled = trig.StopAction != ExtraStopAction.None;
-                DrawUtil.DrawCheckboxTree(UIStrings.StopQuitFishing, ref stopEnabled,
-                    () => {
-                        if (ImGui.RadioButton(UIStrings.Stop_Casting, trig.StopAction == ExtraStopAction.StopOnly)) {
-                            trig.StopAction = ExtraStopAction.StopOnly;
-                            Service.Save();
-                        }
+                DrawUtil.DrawCheckboxTree(UIStrings.StopQuitFishing, ref stopEnabled, () => {
+                    DrawUtil.Radio(UIStrings.Stop_Casting, ref trig.StopAction, ExtraStopAction.StopOnly, UIStrings.Auto_Cast_Stopped);
+                    DrawUtil.Radio(UIStrings.Quit_Fishing, ref trig.StopAction, ExtraStopAction.QuitFishing);
+                    DrawUtil.Radio(UIStrings.Hard_Quit_Fishing, ref trig.StopAction, ExtraStopAction.HardQuit, UIStrings.Hard_Quit_Action_HelpText);
+                });
+                if (stopEnabled != (trig.StopAction != ExtraStopAction.None))
+                    trig.StopAction = stopEnabled ? ExtraStopAction.StopOnly : ExtraStopAction.None;
 
-                        ImGui.SameLine();
-                        ImGuiComponents.HelpMarker(UIStrings.Auto_Cast_Stopped);
+                DrawEnabledSelector(UIStrings.Swap_Preset, ref trig.SwapPreset, () => DrawUtil.DrawPresetSwapSelector(trig.PresetToSwap, preset => trig.PresetToSwap = preset));
+                DrawEnabledSelector(UIStrings.Swap_Bait, ref trig.SwapBait, () => DrawUtil.DrawBaitSwapSelector(trig.BaitToSwap, b => trig.BaitToSwap = b));
+                DrawUtil.DrawCheckboxTree(UIStrings.Reset_fish_caught_counter, ref trig.ResetFishCaughtCounter);
 
-                        if (ImGui.RadioButton(UIStrings.Quit_Fishing, trig.StopAction == ExtraStopAction.QuitFishing)) {
-                            trig.StopAction = ExtraStopAction.QuitFishing;
-                            Service.Save();
-                        }
-                    });
+                DrawUtil.DrawCheckboxTree("Resolve Collectables Window", ref trig.ResolveCollectablesWindow, () => {
+                    DrawUtil.Checkbox("Force No", ref trig.ResolveCollectablesForceNo);
+                    DrawUtil.Branch();
+                    ImGui.TextColored(ImGuiColors.DalamudYellow, UIStrings.AutoHandleCollectables_Preset_HelpText);
+                });
 
-                if (!stopEnabled && trig.StopAction != ExtraStopAction.None) {
-                    trig.StopAction = ExtraStopAction.None;
-                    Service.Save();
-                }
-                else if (stopEnabled && trig.StopAction == ExtraStopAction.None) {
-                    trig.StopAction = ExtraStopAction.StopOnly;
-                    Service.Save();
-                }
-
-                var swapPreset = trig.SwapPreset;
-                var presetName = trig.PresetToSwap;
-                DrawPresetSwap(ref swapPreset, ref presetName);
-                trig.SwapPreset = swapPreset;
-                trig.PresetToSwap = presetName;
-
-                var swapBait = trig.SwapBait;
-                var bait = trig.BaitToSwap;
-                DrawBaitSwap(ref swapBait, ref bait);
-                trig.SwapBait = swapBait;
-                trig.BaitToSwap = bait;
-
-                var resetFishCaughtCounter = trig.ResetFishCaughtCounter;
-                DrawUtil.DrawCheckboxTree(UIStrings.Reset_fish_caught_counter, ref resetFishCaughtCounter, null);
-                trig.ResetFishCaughtCounter = resetFishCaughtCounter;
-
-                var resolve = trig.ResolveCollectablesWindow;
-                var forceNo = trig.ResolveCollectablesForceNo;
-                DrawUtil.DrawCheckboxTree("Resolve Collectables Window", ref resolve, () => { DrawUtil.Checkbox("Force No", ref forceNo); ImGui.TextColored(ImGuiColors.DalamudYellow, UIStrings.AutoHandleCollectables_Preset_HelpText); });
-                trig.ResolveCollectablesWindow = resolve;
-                trig.ResolveCollectablesForceNo = forceNo;
-
-                var removeStatus = trig.RemoveStatus;
-                var statusToRemove = trig.StatusToRemove;
-                DrawRemoveStatus(ref removeStatus, ref statusToRemove);
-                if (removeStatus && statusToRemove == 0 && GameRes.FishingStatuses.Count > 0)
-                    statusToRemove = GameRes.FishingStatuses[0];
-                trig.RemoveStatus = removeStatus;
-                trig.StatusToRemove = statusToRemove;
+                var statuses = FishBaitCatalog.Get().FishingStatuses;
+                if (trig.RemoveStatus && statuses.Count > 0 && !statuses.Contains(trig.StatusToRemove))
+                    trig.StatusToRemove = statuses[0];
+                DrawEnabledSelector("Remove Status", ref trig.RemoveStatus, () => {
+                    if (statuses.Count > 0)
+                        DrawUtil.DrawComboSelector(statuses, s => $"{s}: {Status.GetRow(s).Name}", $"{trig.StatusToRemove}: {Status.GetRow(trig.StatusToRemove).Name}", s => trig.StatusToRemove = s);
+                });
 
                 trig.NotifyOnSuccess.DrawConfig(string.Empty);
-
-                ImGui.Unindent(20.Scaled());
             }, helpText: string.Empty, forceOpen: forceOpen)) {
                 trig.Enabled = enabled;
-                Service.Save();
+                Configuration.Save();
             }
 
             if (removed) {
@@ -295,41 +255,8 @@ public class SubTabExtra {
         }
     }
 
-    private static void DrawPresetSwap(ref bool enable, ref string presetName) {
-        using var _ = ImRaii.PushId(@$"{nameof(DrawPresetSwap)}");
-
-        var text = presetName;
-        DrawUtil.DrawCheckboxTree(UIStrings.Swap_Preset, ref enable, () => DrawUtil.DrawPresetSwapSelector(text, preset => text = preset));
-
-        presetName = text;
-    }
-
-    private static void DrawRemoveStatus(ref bool enable, ref uint statusId) {
-        using var _ = ImRaii.PushId(@$"{nameof(DrawRemoveStatus)}");
-
-        var selectedId = statusId;
-        DrawUtil.DrawCheckboxTree("Remove Status", ref enable,
-            () => {
-                if (GameRes.FishingStatuses.Count == 0)
-                    return;
-
-                if (selectedId == 0 || GameRes.FishingStatuses.All(s => s != selectedId))
-                    selectedId = GameRes.FishingStatuses[0];
-
-                var selectedLabel = $"{selectedId}: {Sheets.GetRow<Status>(selectedId).Name}";
-                DrawUtil.DrawComboSelector(GameRes.FishingStatuses, s => $"{s}: {Sheets.GetRow<Status>(s).Name}", selectedLabel, s => selectedId = s);
-            });
-
-        statusId = selectedId;
-    }
-
-    private static void DrawBaitSwap(ref bool enable, ref BaitFishClass baitSwap) {
-        using var _ = ImRaii.PushId(@$"{nameof(DrawBaitSwap)}");
-
-        var newBait = baitSwap;
-        DrawUtil.DrawCheckboxTree(UIStrings.Swap_Bait, ref enable,
-            () => DrawUtil.DrawBaitSwapSelector(newBait, bait => newBait = bait));
-
-        baitSwap = newBait;
+    private static void DrawEnabledSelector(string label, ref bool enable, System.Action drawSelector, string helpText = "") {
+        using var _ = ImRaii.PushId(label);
+        DrawUtil.DrawCheckboxTree(label, ref enable, drawSelector, helpText);
     }
 }

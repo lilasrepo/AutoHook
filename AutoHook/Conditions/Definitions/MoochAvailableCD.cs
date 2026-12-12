@@ -1,10 +1,8 @@
 using Dalamud.Bindings.ImGui;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class MoochAvailableCD : IConditionDefinition {
-    public string Id => nameof(MoochAvailableCD);
     public string Name => "Mooch available";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.Hook | ConditionScopeFlags.AutoCast;
 

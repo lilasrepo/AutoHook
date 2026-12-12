@@ -1,10 +1,8 @@
-using static AutoHook.Conditions.IConditionDefinition;
 using LuminaAction = Lumina.Excel.Sheets.Action;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class LastActionUsedCD : IConditionDefinition {
-    public string Id => nameof(LastActionUsedCD);
     public string Name => "Last action used";
     public ConditionScopeFlags AllowedScopes
         => ConditionScopeFlags.Hook | ConditionScopeFlags.FishIgnore | ConditionScopeFlags.AutoCast | ConditionScopeFlags.Spearfishing;
@@ -22,6 +20,9 @@ public sealed class LastActionUsedCD : IConditionDefinition {
         }
     }
 
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetUInt(parameters, "id", 0) == 0 ? "select an action" : null;
+
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var args = GetParams(parameters);
         if (args.Id == 0)
@@ -35,13 +36,13 @@ public sealed class LastActionUsedCD : IConditionDefinition {
     public void DrawParams(Condition condition) {
         var args = GetParams(condition.Params);
         var currentId = args.Id;
-        var selectedLabel = currentId != 0 ? $"{currentId}: {Sheets.GetRow<LuminaAction>(currentId).Name}" : "Select action";
+        var selectedLabel = currentId != 0 ? $"{currentId}: {LuminaAction.GetRow(currentId).Name}" : "Select action";
 
         var actions = typeof(IDs.Actions).GetFields()
             .Select(f => f.GetValue(null))
             .OfType<uint>()
             .Where(id => id != 0)
-            .Select(id => (Id: id, Name: $"{id}: {Sheets.GetRow<LuminaAction>(id).Name}"))
+            .Select(id => (Id: id, Name: $"{id}: {LuminaAction.GetRow(id).Name}"))
             .Where(x => !string.IsNullOrEmpty(x.Name))
             .OrderBy(x => x.Name)
             .ToList();
@@ -55,7 +56,7 @@ public sealed class LastActionUsedCD : IConditionDefinition {
 
     public string DescribeParameters(IReadOnlyDictionary<string, object> parameters) {
         var id = GetUInt(parameters, "id", 0);
-        return id == 0 ? "any action" : Sheets.GetRow<LuminaAction>(id).Name.ToString();
+        return id == 0 ? "any action" : LuminaAction.GetRow(id).Name.ToString();
     }
 
     private static LastActionUsedParams GetParams(IReadOnlyDictionary<string, object> p) {

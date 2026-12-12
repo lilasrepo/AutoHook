@@ -1,10 +1,3 @@
-using AutoHook.Replay;
-using AutoHook.Ui;
-using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
-using Dalamud.Interface.Components;
-using Dalamud.Interface.Utility.Raii;
-using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
 using Newtonsoft.Json;
 using System.IO;
@@ -12,9 +5,9 @@ using System.Reflection;
 using System.Threading;
 using TerritoryIntendedUse = FFXIVClientStructs.FFXIV.Client.Enums.TerritoryIntendedUse;
 
-namespace AutoHook;
+namespace AutoHook.Replay;
 
-public sealed class ReplayManager : IDisposable {
+public sealed class ReplayManager : IPluginService, IDisposable {
     private const int MaxReplayFiles = 10;
 
     public sealed class ReplayEntry : IDisposable {
@@ -61,8 +54,6 @@ public sealed class ReplayManager : IDisposable {
     private ReplayRecorder? _recorder;
     private readonly EventSubscriptions _subs;
     private readonly List<ReplayEntry> _entries = [];
-    private string _path = "";
-    private string _fileDialogStartPath;
     private AutoGigConfig? _recordingSpearfishingPreset;
     private int _stopAfterFrames;
     private uint _lastTerritoryId;
@@ -70,15 +61,18 @@ public sealed class ReplayManager : IDisposable {
     public bool IsRecording => _recorder != null;
     public string? LastRecordedPath { get; private set; }
     public DirectoryInfo ReplayDirectory { get; }
+    public IReadOnlyList<ReplayEntry> Entries => _entries;
+    public string BrowserPath { get; set; } = "";
+    public string FileDialogStartPath { get; set; }
 
     public ReplayManager() {
-        var dir = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "replays");
+        var dir = Path.Combine(Svc.Interface.GetPluginConfigDirectory(), "replays");
         ReplayDirectory = new DirectoryInfo(dir);
         ReplayDirectory.Create();
-        _fileDialogStartPath = ReplayDirectory.FullName;
-        _path = ReplayDirectory.FullName;
+        FileDialogStartPath = ReplayDirectory.FullName;
+        BrowserPath = ReplayDirectory.FullName;
 
-        var ws = Service.WorldState;
+        var ws = WorldState.Get();
         _subs = new(
             ws.BeganSession.Subscribe(_ => TryAutoStart()),
             ws.TerritoryChanged.Subscribe(OnTerritoryChanged),
@@ -87,7 +81,7 @@ public sealed class ReplayManager : IDisposable {
             ws.SpearfishingSessionStarted.Subscribe(_ => TryAutoStart()),
             ws.SpearfishingSessionEnded.Subscribe(_ => TryAutoStop()));
 
-        Svc.Framework.Update += OnFrameworkUpdate;
+        IFramework.Get().Update += OnFrameworkUpdate;
         PruneOldReplays();
     }
 
@@ -99,7 +93,7 @@ public sealed class ReplayManager : IDisposable {
     }
 
     public void Dispose() {
-        Svc.Framework.Update -= OnFrameworkUpdate;
+        IFramework.Get().Update -= OnFrameworkUpdate;
         _stopAfterFrames = 0;
         StopRecording();
         _subs.Dispose();
@@ -117,22 +111,16 @@ public sealed class ReplayManager : IDisposable {
         }
     }
 
-    public void Draw() {
-        DrawNewEntry();
-        DrawEntries();
-        DrawEntriesOperations();
-    }
-
     public void StartRecording(bool manual = true) {
         if (_recorder != null)
             return;
 
         var prefix = manual ? "manual" : "session";
         _recordingSpearfishingPreset = GetActiveSpearfishingPreset();
-        _recorder = new ReplayRecorder(Service.WorldState, ReplayDirectory, prefix, logInitialState: true);
+        _recorder = new ReplayRecorder(WorldState.Get(), ReplayDirectory, prefix, logInitialState: true);
         _recorder.WritePresetSnapshot(SerializeCurrentPreset(_recordingSpearfishingPreset));
         LastRecordedPath = _recorder.FilePath;
-        Service.PrintDebug($"[Replay] Recording started: {_recorder.FilePath}");
+        IPluginLog.Get().Debug($"[Replay] Recording started: {_recorder.FilePath}");
     }
 
     public void StopRecording() {
@@ -146,104 +134,17 @@ public sealed class ReplayManager : IDisposable {
         _recorder = null;
         _recordingSpearfishingPreset = null;
         PruneOldReplays();
-        Service.PrintDebug($"[Replay] Recording stopped: {LastRecordedPath}");
+        IPluginLog.Get().Debug($"[Replay] Recording stopped: {LastRecordedPath}");
     }
 
-    private void DrawNewEntry() {
-        ImGui.InputText("###path", ref _path, 500);
-        ImGui.SameLine();
-        if (ImGuiComponents.IconButton(FontAwesomeIcon.File)) {
-            Service.FileDialog.OpenFileDialog("Select replay", ".ahlog", (confirmed, paths) => {
-                if (confirmed && paths.Count > 0) {
-                    _path = paths[0];
-                    _fileDialogStartPath = new FileInfo(_path).Directory!.FullName;
-                }
-            }, 1, _fileDialogStartPath);
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Open file");
-        ImGui.SameLine();
-        using (ImRaii.Disabled(_path.Length == 0 || _entries.Any(e => e.Path == _path))) {
-            if (ImGui.Button("Open"))
-                AddEntry(_path, autoShow: true);
-        }
-    }
-
-    private void DrawEntries() {
-        using var table = ImRaii.Table("replay_entries", 3, ImGuiTableFlags.Resizable);
-        if (!table)
-            return;
-
-        ImGui.TableSetupColumn("op", ImGuiTableColumnFlags.WidthFixed, 100);
-        ImGui.TableSetupColumn("unload", ImGuiTableColumnFlags.WidthFixed, 50);
-
-        foreach (var e in _entries) {
-            using var idScope = ImRaii.PushId(e.Path);
-
-            ImGui.TableNextColumn();
-            if (!e.Replay.IsCompleted) {
-                ImGui.ProgressBar(e.Progress, new System.Numerics.Vector2(100, 0));
-            }
-            else if (e.Replay.IsFaulted || e.Replay.Result.Ops.Count == 0) {
-                using var color = ImRaii.PushColor(ImGuiCol.Text, 0xff0000ff);
-                ImGui.Text("(failed)");
-            }
-            else {
-                if (ImGui.Button("Actions...", new System.Numerics.Vector2(100, 0)))
-                    ImGui.OpenPopup("ctx");
-                using var popup = ImRaii.Popup("ctx");
-                if (popup) {
-                    if (ImGui.MenuItem("Show"))
-                        e.Show();
-                }
-            }
-
-            ImGui.TableNextColumn();
-            if (ImGui.Button(e.Replay.IsCompleted ? "Unload" : "Cancel", new System.Numerics.Vector2(50, 0)))
-                e.Dispose();
-
-            ImGui.TableNextColumn();
-            ImGui.Checkbox($"{e.Path}", ref e.Selected);
-        }
-    }
-
-    private void DrawEntriesOperations() {
-        if (_entries.Count == 0)
-            return;
-
-        var numSelected = _entries.Count(e => e.Selected);
-        var shouldSelectAll = numSelected < _entries.Count;
-        if (ImGui.Button(shouldSelectAll ? "Select all" : "Unselect all", new System.Numerics.Vector2(80, 0))) {
-            foreach (var e in _entries)
-                e.Selected = shouldSelectAll;
-        }
-        using (ImRaii.Disabled(numSelected == 0)) {
-            ImGui.SameLine();
-            if (ImGui.Button("Show selected")) {
-                foreach (var e in _entries.Where(e => e.Selected))
-                    e.Show();
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Unload selected")) {
-                foreach (var e in _entries.Where(e => e.Selected).ToList())
-                    e.Dispose();
-            }
-        }
-        ImGui.SameLine();
-        if (ImGui.Button("Unload all")) {
-            foreach (var e in _entries.ToList())
-                e.Dispose();
-        }
-    }
-
-    private void AddEntry(string path, bool autoShow) {
+    public void AddEntry(string path, bool autoShow) {
         CleanPath(ref path);
         if (path.Length == 0 || _entries.Any(e => e.Path == path))
             return;
         if (!File.Exists(path))
             return;
         _entries.Add(new ReplayEntry(path, autoShow));
-        _path = path;
+        BrowserPath = path;
     }
 
     private static void CleanPath(ref string path) {
@@ -266,7 +167,7 @@ public sealed class ReplayManager : IDisposable {
     }
 
     private void OnTerritoryChanged(WorldState.OpTerritory op) {
-        static bool IsOcean(uint territoryId) => territoryId != 0 && (TerritoryIntendedUse)Sheets.GetRow<TerritoryType>(territoryId).TerritoryIntendedUse.RowId is TerritoryIntendedUse.OceanFishing;
+        static bool IsOcean(uint territoryId) => territoryId != 0 && TerritoryType.GetRow(territoryId).TerritoryIntendedUse.Value.StructsEnum is TerritoryIntendedUse.OceanFishing;
         var wasOcean = IsOcean(_lastTerritoryId);
         var isOcean = IsOcean(op.TerritoryId);
         _lastTerritoryId = op.TerritoryId;
@@ -286,20 +187,20 @@ public sealed class ReplayManager : IDisposable {
                      .Skip(MaxReplayFiles)) {
             try {
                 file.Delete();
-                Service.PrintDebug($"[Replay] Pruned old replay: {file.Name}");
+                IPluginLog.Get().Debug($"[Replay] Pruned old replay: {file.Name}");
             }
             catch (Exception e) {
-                Svc.Log.Warning($"[Replay] Failed to delete {file.FullName}: {e.Message}");
+                IPluginLog.Get().Warning($"[Replay] Failed to delete {file.FullName}: {e.Message}");
             }
         }
     }
 
     private static ReplayMetadata BuildMetadata(AutoGigConfig? recordedSpearPreset) {
-        var cfg = Service.Configuration;
+        var cfg = Configuration.C;
         return new ReplayMetadata {
             PresetName = recordedSpearPreset?.PresetName ?? cfg.HookPresets.CurrentPreset.PresetName,
             PluginVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? string.Empty,
-            TerritoryId = Service.WorldState.TerritoryId,
+            TerritoryId = WorldState.Get().TerritoryId,
             PresetSnapshotJson = SerializeCurrentPreset(recordedSpearPreset),
         };
     }
@@ -307,16 +208,16 @@ public sealed class ReplayManager : IDisposable {
     private static string SerializeCurrentPreset(AutoGigConfig? spearPreset) {
         BasePresetConfig preset = spearPreset is not null
             ? spearPreset
-            : Service.Configuration.HookPresets.CurrentPreset;
+            : Configuration.C.HookPresets.CurrentPreset;
         try {
             return JsonConvert.SerializeObject(preset);
         }
         catch (Exception e) {
-            Svc.Log.Warning($"[Replay] Failed to serialize preset snapshot: {e.Message}");
+            IPluginLog.Get().Warning($"[Replay] Failed to serialize preset snapshot: {e.Message}");
             return string.Empty;
         }
     }
 
     private static AutoGigConfig? GetActiveSpearfishingPreset()
-        => Service.WorldState.Spearfishing.SessionActive ? Service.Configuration.AutoGigConfig.SelectedPreset : null;
+        => WorldState.Get().Spearfishing.SessionActive ? Configuration.C.AutoGigConfig.SelectedPreset : null;
 }

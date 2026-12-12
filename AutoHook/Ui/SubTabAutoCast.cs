@@ -79,11 +79,8 @@ public class SubTabAutoCast {
 
         if (DrawUtil.Checkbox(UIStrings.Dont_Cancel_Mooch, ref acCfg.DontCancelMooch,
                 UIStrings.TabAutoCasts_DrawHeader_HelpText)) {
-            foreach (var action in _actionsAvailable.Where(action => action != null)) {
+            foreach (var action in _actionsAvailable.Where(action => action != null))
                 action.DontCancelMooch = acCfg.DontCancelMooch;
-
-                Service.PrintDebug($"{action.GetName()} DontCancelMooch: {action.DontCancelMooch}");
-            }
         }
 
         if (!_preset.IsGlobal) {
@@ -99,10 +96,7 @@ public class SubTabAutoCast {
     }
 
     private static void DrawBody(AutoCastsConfig acCfg) {
-        if (!acCfg.EnableAll && !Service.Configuration.DontHideOptionsDisabled)
-            return;
-
-        if (ImGui.TreeNodeEx(UIStrings.AnimationCanceling, ImGuiTreeNodeFlags.FramePadding)) {
+        DrawUtil.DrawTreeNodeEx(UIStrings.AnimationCanceling, () => {
             DrawUtil.Checkbox(UIStrings.EnableRecastCancel, ref acCfg.RecastAnimationCancel,
                 UIStrings.EnableRecastCancelHelp);
             if (acCfg.RecastAnimationCancel)
@@ -112,10 +106,7 @@ public class SubTabAutoCast {
 
             DrawUtil.Checkbox(UIStrings.EnableChumCancel, ref acCfg.ChumAnimationCancel,
                 UIStrings.ChumCancelHelp);
-
-            ImGui.Separator();
-            ImGui.TreePop();
-        }
+        });
 
         DrawUtil.Checkbox(UIStrings.TurnCollectOffWithoutAnimCancel, ref acCfg.TurnCollectOffWithoutAnimCancel,
             UIStrings.TurnCollectOffWithoutAnimCancelHelp);
@@ -125,41 +116,43 @@ public class SubTabAutoCast {
         var startTime = start.ToString(@"HH:mm");
         var endTime = end.ToString(@"HH:mm");
         DrawUtil.DrawCheckboxTree(UIStrings.AutoCastOnlyAtSpecificTimes, ref enabledLocal, () => {
-            ImGui.PushItemWidth(40.Scaled());
-            var startTimeGui = ImGui.InputText(@$"{UIStrings.AutoCastStartTime}", ref startTime, 5,
-                ImGuiInputTextFlags.EnterReturnsTrue);
-            ImGui.PopItemWidth();
-            if (startTimeGui && TimeOnly.TryParse(startTime, out var newStartTime)) {
-                acCfg.TimeWindow.Value = (true, newStartTime, end);
-                Service.Save();
+            DrawUtil.Branch();
+            using (ImRaii.ItemWidth(40.Scaled())) {
+                var startTimeGui = ImGui.InputText(@$"{UIStrings.AutoCastStartTime}", ref startTime, 5,
+                    ImGuiInputTextFlags.EnterReturnsTrue);
+                if (startTimeGui && TimeOnly.TryParse(startTime, out var newStartTime)) {
+                    acCfg.TimeWindow.Value = (true, newStartTime, end);
+                    Configuration.Save();
+                }
             }
 
-            ImGui.PushItemWidth(40.Scaled());
-            var endTimeGui = ImGui.InputText(@$"{UIStrings.AutoCastEndTime}", ref endTime, 5,
-                ImGuiInputTextFlags.EnterReturnsTrue);
-            ImGui.PopItemWidth();
-            if (endTimeGui && TimeOnly.TryParse(endTime, out var newEndTime)) {
-                acCfg.TimeWindow.Value = (true, start, newEndTime);
-                Service.Save();
+            DrawUtil.Branch();
+            using (ImRaii.ItemWidth(40.Scaled())) {
+                var endTimeGui = ImGui.InputText(@$"{UIStrings.AutoCastEndTime}", ref endTime, 5,
+                    ImGuiInputTextFlags.EnterReturnsTrue);
+                if (endTimeGui && TimeOnly.TryParse(endTime, out var newEndTime)) {
+                    acCfg.TimeWindow.Value = (true, start, newEndTime);
+                    Configuration.Save();
+                }
             }
         }, UIStrings.SpecificTimeWindowHelpText);
         if (enabledLocal != enabled) {
             acCfg.TimeWindow.Value = (enabledLocal, start, end);
-            Service.Save();
+            Configuration.Save();
         }
 
         ImGui.TextColored(ImGuiColors.DalamudOrange, UIStrings.Auto_Cast_Sort_Notice);
 
         _actionsAvailable.Sort(CompareActions);
 
-        using var item = ImRaii.Child("###AutoCastItems", new Vector2(0, 0), true);
+        using var item = ImRaii.Child("###AutoCastItems", new Vector2(0, 0), false);
         foreach (var action in _actionsAvailable) {
             try {
                 using var id = ImRaii.PushId(action.GetType().ToString());
                 action.DrawConfig(_actionsAvailable);
             }
             catch (Exception e) {
-                Svc.Log.Error(e.ToString());
+                IPluginLog.Get().Error(e.ToString());
             }
         }
     }

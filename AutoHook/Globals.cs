@@ -1,17 +1,37 @@
-global using AutoHook.Classes;
-global using AutoHook.Classes.AutoCasts;
-global using AutoHook.Configurations;
 global using AutoHook.Data;
+global using AutoHook.Actions;
 global using AutoHook.Enums;
-global using AutoHook.Fishing;
+global using AutoHook.Extensions;
+global using AutoHook.Modules;
+global using AutoHook.Modules.Gig;
+global using AutoHook.Modules.Ocean;
+global using AutoHook.Modules.Rod;
+global using AutoHook.Presets;
+global using AutoHook.Presets.AutoCasts;
+global using AutoHook.Presets.Bases;
+global using AutoHook.Presets.Config;
+global using AutoHook.Presets.Migration;
+global using AutoHook.Presets.Migration.Legacy;
+global using AutoHook.Conditions;
+global using AutoHook.Conditions.Bases;
+global using AutoHook.Conditions.Definitions;
+global using AutoHook.Conditions.Model;
+global using AutoHook.Conditions.Params;
+global using Condition = AutoHook.Conditions.Model.Condition;
+global using static AutoHook.Conditions.Params.ConditionParams;
+global using static AutoHook.Conditions.ConditionRegistry;
 global using AutoHook.Resources.Localization;
+global using AutoHook.Services;
+global using AutoHook.Ui;
 global using AutoHook.Utils;
+global using AutoHook.World;
+global using AutoHook.World.State;
+global using AutoHook.World.UpdateModules;
+global using GamePlayerState = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState;
+global using Dalamud.Plugin.Services;
+global using clib.Extensions;
+global using clib.Services;
 global using ECommons;
-// porting-note(api13): upstream drops this because croizat.clib re-exports its own Svc (an ECommons
-// superset that adds Svc.Automation). clib is net10-only, so this build uses ECommons' Svc directly;
-// the only member that superset added is Automation, which is already degraded out - see the B1
-// notes in FishingManager.
-global using ECommons.DalamudServices;
 global using ECommons.GameHelpers;
 global using System;
 global using System.Collections.Generic;

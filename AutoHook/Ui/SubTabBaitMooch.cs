@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using System.Numerics;
@@ -34,7 +35,7 @@ public class SubTabBaitMooch {
             if (ImGui.Button(UIStrings.Add)) {
                 if (list.All(x => x.BaitFish.Id != -1)) {
                     list.Add(new HookConfig(new BaitFishClass()));
-                    Service.Save();
+                    Configuration.Save();
                 }
             }
 
@@ -52,10 +53,8 @@ public class SubTabBaitMooch {
             var hook = list[idx];
             using var id = ImRaii.PushId(@$"id###{idx}");
 
-            var baitName = !_preset.IsGlobal ? hook.BaitFish.Name :
-                isMooch ? UIStrings.All_Mooches : UIStrings.All_Baits;
-
-            var count = FishingManager.FishingHelper.GetFishCount(hook.UniqueId);
+            var baitName = !_preset.IsGlobal ? hook.BaitFish.Name : isMooch ? UIStrings.All_Mooches : UIStrings.All_Baits;
+            var count = FishingCounters.GetFishCount(hook.UniqueId);
             var hookCounter = count > 0 ? @$"({UIStrings.Hooked_Counter} {count})" : "";
 
             if (DrawUtil.DrawCheckboxHeader(@$"{baitName} {hookCounter}", ref hook.Enabled, ImGuiTreeNodeFlags.FramePadding, () => {
@@ -74,18 +73,20 @@ public class SubTabBaitMooch {
                         if (tabDefault) {
                             hook.NormalHook.DrawOptions();
 
-                            if (isMooch && (_preset.IsGlobal || hook.BaitFish.Id == GameRes.AllMoochesId || GameRes.MoochableFish.Any(f => f.Id == hook.BaitFish.Id))) {
+                            if (isMooch && (_preset.IsGlobal || hook.BaitFish.Id == FishBaitCatalog.AllMoochesId || FishBaitCatalog.Get().MoochableFish.Any(f => f.Id == hook.BaitFish.Id))) {
                                 ImGui.Spacing();
                                 DrawSwimbaitUsage(hook.SwimbaitNormal, _preset.IsGlobal, false);
                             }
                         }
                     }
 
+                    var intuitionColor = hook.IntuitionHook.UseCustomStatusHook ? ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.ParsedGreen) : null;
                     using var tabIntuition = ImRaii.TabItem($"{UIStrings.Intuition}###Intuition");
+                    intuitionColor?.Dispose();
                     if (tabIntuition) {
                         hook.IntuitionHook.DrawOptions();
 
-                        if (isMooch && (_preset.IsGlobal || hook.BaitFish.Id == GameRes.AllMoochesId || GameRes.MoochableFish.Any(f => f.Id == hook.BaitFish.Id))) {
+                        if (isMooch && (_preset.IsGlobal || hook.BaitFish.Id == FishBaitCatalog.AllMoochesId || FishBaitCatalog.Get().MoochableFish.Any(f => f.Id == hook.BaitFish.Id))) {
                             ImGui.Spacing();
                             DrawSwimbaitUsage(hook.SwimbaitIntuition, _preset.IsGlobal, true);
                         }
@@ -96,9 +97,9 @@ public class SubTabBaitMooch {
                 hook.NotifyOnSuccess.DrawConfig($"Hook success: {hook.BaitFish.Name}");
 
                 ImGui.Spacing();
-                DrawStopAfterHooking(hook);
+                DrawUtil.DrawStopAfter(UIStrings.StopAfterHooking, hook.StopAfterCaughtLimit, ref hook.StopFishingStep, ref hook.StopAfterResetCount);
             }, UIStrings.EnabledConfigArrowhelpMarker)) {
-                Service.Save();
+                Configuration.Save();
             }
 
             DrawUtil.SpacingSeparator();
@@ -106,11 +107,13 @@ public class SubTabBaitMooch {
     }
 
     private static void DrawInputSearchBar(HookConfig hookConfig, bool isMooch) {
-        var list = (isMooch ? GameRes.Fishes : GameRes.Baits).ToList();
+        var list = (isMooch ? FishBaitCatalog.Get().Fishes : FishBaitCatalog.Get().Baits)
+            .Select(f => new BaitFishClass(f))
+            .ToList();
         if (isMooch)
-            list.Insert(0, new BaitFishClass(UIStrings.All_Mooches, GameRes.AllMoochesId));
+            list.Insert(0, new BaitFishClass(UIStrings.All_Mooches, FishBaitCatalog.AllMoochesId));
         else
-            list.Insert(0, new BaitFishClass(UIStrings.All_Baits, GameRes.AllBaitsId));
+            list.Insert(0, new BaitFishClass(UIStrings.All_Baits, FishBaitCatalog.AllBaitsId));
 
         DrawUtil.DrawComboSelector(list, item => $"[{item.Id}] {item.Name}", hookConfig.BaitFish.Name, item => hookConfig.BaitFish = item);
 
@@ -120,11 +123,11 @@ public class SubTabBaitMooch {
         ImGui.SameLine();
 
         if (ImGuiComponents.IconButton(FontAwesomeIcon.ArrowLeft)) {
-            if (Service.WorldState.Fishing.BaitInfo.BaitId > 0) // just make sure bait is bait
-                hookConfig.BaitFish = list.Single(x => x.Id == Service.WorldState.Fishing.BaitInfo.BaitId);
+            if (WorldState.Get().Fishing.BaitInfo.BaitId > 0) // just make sure bait is bait
+                hookConfig.BaitFish = list.Single(x => x.Id == WorldState.Get().Fishing.BaitInfo.BaitId);
         }
 
-        DrawUtil.HoveredTooltip(UIStrings.UIUseCurrentBait);
+        ImGui.TooltipOnHover(UIStrings.UIUseCurrentBait);
     }
 
     private static void DrawDeleteButton(HookConfig hookConfig) {
@@ -134,34 +137,12 @@ public class SubTabBaitMooch {
         using (ImRaii.Disabled(!ImGui.GetIO().KeyShift)) {
             if (ImGuiComponents.IconButton(FontAwesomeIcon.Trash)) {
                 _preset.RemoveItem(hookConfig.UniqueId);
-                Service.Save();
+                Configuration.Save();
             }
         }
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip(UIStrings.HoldShiftToDelete);
-    }
-
-    private static void DrawStopAfterHooking(HookConfig hookConfig) {
-        using var _ = ImRaii.PushId("DrawStopAfterHooking");
-
-        DrawUtil.DrawCaughtCountLimitTree(UIStrings.StopAfterHooking, hookConfig.StopAfterCaughtLimit,
-            () => {
-                if (ImGui.RadioButton(UIStrings.Stop_Casting, hookConfig.StopFishingStep == FishingSteps.None)) {
-                    hookConfig.StopFishingStep = FishingSteps.None;
-                    Service.Save();
-                }
-
-                ImGui.SameLine();
-                ImGuiComponents.HelpMarker(UIStrings.Auto_Cast_Stopped);
-
-                if (ImGui.RadioButton(UIStrings.Quit_Fishing, hookConfig.StopFishingStep == FishingSteps.Quitting)) {
-                    hookConfig.StopFishingStep = FishingSteps.Quitting;
-                    Service.Save();
-                }
-
-                DrawUtil.Checkbox(UIStrings.Reset_the_counter, ref hookConfig.StopAfterResetCount);
-            });
     }
 
     private static void DrawSwimbaitUsage(SwimbaitConfig config, bool isGlobal, bool isIntuition) {
@@ -172,10 +153,8 @@ public class SubTabBaitMooch {
             : UIStrings.UseSwimbait;
         var helpText = isGlobal ? UIStrings.UseSwimbaitHelpTextGlobal : UIStrings.UseSwimbaitHelpText;
 
-        var useSwimbait = config.UseSwimbait;
-        DrawUtil.DrawCheckboxTree(headerLabel, ref useSwimbait, () => {
+        DrawUtil.DrawCheckboxTree(headerLabel, ref config.UseSwimbait, () => {
             config.ConditionSet = ConditionUi.DrawConditionSet(UIStrings.Conditions, config.ConditionSet, ConditionScope.Hook, showAdvanced: true);
         }, helpText);
-        config.UseSwimbait = useSwimbait;
     }
 }

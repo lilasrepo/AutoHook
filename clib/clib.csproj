@@ -18,7 +18,7 @@
              clib publishes lib/net10.0-windows7.0 ONLY on nuget.org (all 82 versions checked), so a
              net9 project cannot reference it as a package - it is retargeted to net9.0-windows and
              built in-tree instead, the same way ECommons/PunishLib are vendored above. -->
-        <DalamudLibPath>$(MSBuildThisFileDirectory)..\..\..\TC_ok\_dalamud_api13\</DalamudLibPath>
+        <DalamudLibPath>$(MSBuildThisFileDirectory)..\..\..\ref\_dalamud_api13\</DalamudLibPath>
     </PropertyGroup>
 
     <ItemGroup>
@@ -36,7 +36,7 @@
              Services/Svc.cs). CS 6966 gaps: ItemFinderModule has no CabinetItemUnlockBits or
              GlamourDresserItemSetUnlockBits, MirageManager has no IsSetSlotUnlocked, and
              MirageStoreSetItem/AnimaWeaponItem/FittingShopItemSet have no ExcelPage/RowOffset
-             (Lumina.Excel shape drift) - checked against TC_ok/_dalamud_api13 metadata, not assumed. -->
+             (Lumina.Excel shape drift) - checked against ref/_dalamud_api13 metadata, not assumed. -->
         <Compile Remove="Services\ArmoireService.cs" />
         <Compile Remove="Services\DresserService.cs" />
         <Compile Remove="Services\ItemService.cs" />
@@ -49,7 +49,7 @@
 
         <!-- porting-note(api13): Lumina.Excel.Sheets.ClassJobCategory/ClassJob shape drift on this
              generation (no ExcelPage/RowOffset on ClassJobCategory, no JobType on ClassJob) - checked
-             against TC_ok/_dalamud_api13/Lumina.Excel.dll, not assumed. Nothing in AutoHook's kept
+             against ref/_dalamud_api13/Lumina.Excel.dll, not assumed. Nothing in AutoHook's kept
              code calls into this cluster (ItemHandle.CanEquip, the one caller, is removed below for
              the same reason) so it is cut as one unit rather than chased member-by-member. -->
         <Compile Remove="Extensions\Lumina\ClassJobCategoryExtensions.cs" />

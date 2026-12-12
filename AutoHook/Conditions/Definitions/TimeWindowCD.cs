@@ -1,10 +1,8 @@
 using Dalamud.Bindings.ImGui;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class TimeWindowCD : SnapshottableConditionDefinition, ISimpleConditionValue<(bool Enabled, TimeOnly Start, TimeOnly End)> {
-    public override string Id => nameof(TimeWindowCD);
     public override string Name => "Time window";
     public override ConditionScopeFlags AllowedScopes => ConditionScopeFlags.All;
 
@@ -100,7 +98,7 @@ public sealed class TimeWindowCD : SnapshottableConditionDefinition, ISimpleCond
     IReadOnlyDictionary<string, object>? ISimpleConditionValue<(bool Enabled, TimeOnly Start, TimeOnly End)>.ToParams((bool Enabled, TimeOnly Start, TimeOnly End) value, object? context)
         => value.Enabled ? new TimeWindowParams(value.Start, value.End, false).ToParams() : null;
 
-    public string DescribeParameters(IReadOnlyDictionary<string, object> parameters) {
+    public override string DescribeParameters(IReadOnlyDictionary<string, object> parameters) {
         var (start, end) = GetTimeWindowFromParams(parameters);
         if (start == default && end == default)
             return "all day";

@@ -1,5 +1,3 @@
-using AutoHook.Enums;
-using AutoHook.Ui;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
@@ -18,20 +16,22 @@ using System.Reflection;
 namespace AutoHook;
 
 public class PluginUi : Window, IDisposable {
+    public static string Status { get; set; } = "";
+
     private static readonly List<BaseTab> _tabs =
     [
         new TabFishingPresets(),
         new TabAutoGig(),
         new TabCommunity(),
+        new TabOceanFishing(),
         new TabSettings()
     ];
 
     private readonly BaseTab debug = new TabDebug();
-
     private static OpenWindow _selectedTab = OpenWindow.FishingPreset;
 
-    public PluginUi() : base($"{Service.PluginName} {Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? ""}###MainAutoHook") {
-        Service.WindowSystem.AddWindow(this);
+    public PluginUi() : base($"{Svc.Interface.Manifest.Name} {Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? ""}###MainAutoHook") {
+        WindowsService.Get().WindowSystem.AddWindow(this);
 
         Flags |= ImGuiWindowFlags.NoScrollbar;
         Flags |= ImGuiWindowFlags.NoScrollWithMouse;
@@ -50,7 +50,7 @@ public class PluginUi : Window, IDisposable {
             tab.Dispose();
         }
 
-        Service.WindowSystem.RemoveWindow(this);
+        WindowsService.Get().WindowSystem.RemoveWindow(this);
     }
 
     public override void Draw() {
@@ -61,42 +61,20 @@ public class PluginUi : Window, IDisposable {
             DrawNewLayout();
         }
         catch (Exception e) {
-            Svc.Log.Error(e, "[PluginUI] Draw failed.");
+            IPluginLog.Get().Error(e, "[PluginUI] Draw failed.");
         }
-    }
-    private void Debug() {
-        using var _ = ImRaii.PushId("debug");
-        ImGui.SetNextItemWidth(300.Scaled());
-        if (ImGui.Begin($"DebugWIndows", ref Service.OpenConsole)) {
-            var logs = Service.LogMessages.AsEnumerable().Reverse().ToList();
-            for (var i = 0; i < logs.Count; i++) {
-                if (i == 0) {
-                    ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                    ImGui.TextWrapped($"{i + 1} - {logs[i]}");
-                    ImGui.PopStyleColor();
-                }
-                else
-                    ImGui.TextWrapped($"{i + 1} - {logs[i]}");
-
-                ImGui.Spacing();
-                ImGui.Separator();
-                ImGui.Spacing();
-            }
-        }
-
-        ImGui.End();
     }
 
     private void DrawNewLayout() {
         var region = ImGui.GetContentRegionAvail();
         var topLeftSideHeight = region.Y;
 
-        if (Service.Configuration.ShowStatus) {
+        if (Configuration.C.ShowStatus) {
             DrawStatus();
         }
 
-        if (Service.OpenConsole)
-            Debug();
+        if (RodFishingModule.AutoStartLocked)
+            DrawAutoStartLock();
 
         using (var style = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(5.Scaled(), 0))) {
             using var table = ImRaii.Table("###MainTable", 2, ImGuiTableFlags.Resizable);
@@ -105,28 +83,24 @@ public class PluginUi : Window, IDisposable {
             ImGui.TableNextColumn();
 
             var regionSize = ImGui.GetContentRegionAvail();
-            ImGui.PushStyleVar(ImGuiStyleVar.SelectableTextAlign, new Vector2(0.5f, 0.5f));
-
+            using (ImRaii.PushStyle(ImGuiStyleVar.SelectableTextAlign, new Vector2(0.5f, 0.5f)))
             using (var leftChild = ImRaii.Child($"###AhLeft", regionSize with { Y = topLeftSideHeight }, false, ImGuiWindowFlags.NoDecoration)) {
                 if (ImGui.Selectable(UIStrings.StartActions))
-                    Service.FishManager.StartFishing();
+                    FishingSessionManager.Get().ManualStartFishing();
 
                 using (var c = ImRaii.Child("logo", new(0, 125.Scaled()))) {
-                    if (Svc.Texture.GetFromManifestResource(Assembly.GetExecutingAssembly(), $"AutoHook.Assets.Fishy{(Service.Configuration.PluginEnabled ? "" : "_g")}.png").TryGetWrap(out var image, out var _)) {
+                    if (ITextureProvider.Get().GetFromManifestResource(Assembly.GetExecutingAssembly(), $"AutoHook.Assets.Fishy{(Configuration.C.PluginEnabled ? "" : "_g")}.png").TryGetWrap(out var image, out var _)) {
                         ImGuiEx.LineCentered("###AHLogo", () => {
                             ImGui.Image(image.Handle, new Vector2(125.Scaled(), 125.Scaled()));
 
                             if (ImGui.IsItemClicked(ImGuiMouseButton.Left)) {
-                                if (ImGui.GetIO().KeyShift && Service.Configuration.PluginEnabled)
-                                    Service.FishManager.RequestStopAfterNextFish();
+                                if (ImGui.GetIO().KeyShift && Configuration.C.PluginEnabled)
+                                    FishingSessionManager.Get().RequestStopAfterNextFish();
                                 else
-                                    Service.Configuration.PluginEnabled = !Service.Configuration.PluginEnabled;
+                                    Configuration.C.PluginEnabled = !Configuration.C.PluginEnabled;
                             }
 
-                            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
-                                Service.OpenConsole = !Service.OpenConsole;
-
-                            DrawUtil.HoveredTooltip(UIStrings.ClickToToggle);
+                            ImGui.TooltipOnHover(UIStrings.ClickToToggle);
                         });
                     }
                 }
@@ -153,8 +127,6 @@ public class PluginUi : Window, IDisposable {
                     _openChangelog = !_openChangelog;
             }
 
-            ImGui.PopStyleVar();
-
             ImGui.TableNextColumn();
             using var rightChild = ImRaii.Child($"###AhRight", Vector2.Zero, false);
             if (_selectedTab == OpenWindow.About)
@@ -177,10 +149,10 @@ public class PluginUi : Window, IDisposable {
 
     private static void DrawStatus() {
         ImGuiEx.LineCentered("###AhStatus", () => {
-            if (!Service.Configuration.PluginEnabled) {
+            if (!Configuration.C.PluginEnabled) {
                 ImGui.TextColored(ImGuiColors.DalamudGrey, UIStrings.Plugin_Disabled);
             }
-            else if (Service.WorldState.Fishing.FishingState == Api13FishingState.None) {
+            else if (WorldState.Get().Fishing.FishingState == Api13FishingState.None) {
                 try {
                     var preset = _presets.SelectedPreset;
                     if (preset == null) {
@@ -188,14 +160,15 @@ public class PluginUi : Window, IDisposable {
                             UIStrings.StatusNoPreset);
                     }
                     else {
-                        var baitId = Service.WorldState.Fishing.BaitInfo.BaitId;
-                        var baitName = baitId == 0 ? UIStrings.None : Sheets.GetRow<Item>(baitId).Name.ToString();
+                        var baitId = FishingSessionManager.Get().Rod.GetStartBaitId(out var forced);
+                        var baitName = baitId == 0 ? UIStrings.None : Item.GetRow(baitId).Name.ToString();
+                        var baitLabel = forced ? "Forced Bait:" : "Equipped Bait:";
 
                         var hasBait = preset != null && preset.HasBaitOrMooch(baitId);
                         var presetName = hasBait ? _presets.SelectedPreset?.PresetName : _presets.DefaultPreset.PresetName;
-                        Service.Status = $"Equipped Bait: {baitName} - Preset \'{presetName}\' will be used.";
+                        Status = $"{baitLabel} {baitName} - Preset \'{presetName}\' will be used.";
 
-                        ImGui.TextColored(ImGuiColors.DalamudViolet, $"Equipped Bait:");
+                        ImGui.TextColored(ImGuiColors.DalamudViolet, baitLabel);
                         ImGui.SameLine(0, 3.Scaled());
                         ImGui.TextColored(ImGuiColors.ParsedGold, $"\'{baitName}\'");
                         ImGui.SameLine(0, 3.Scaled());
@@ -207,11 +180,23 @@ public class PluginUi : Window, IDisposable {
                     }
                 }
                 catch (Exception e) {
-                    Svc.Log.Error(e, "[PluginUI] DrawStatus failed.");
+                    IPluginLog.Get().Error(e, "[PluginUI] DrawStatus failed.");
                 }
             }
             else
-                ImGui.TextColored(ImGuiColors.DalamudViolet, Service.Status);
+                ImGui.TextColored(ImGuiColors.DalamudViolet, Status);
+        });
+
+        ImGui.Separator();
+    }
+
+    private static void DrawAutoStartLock() {
+        ImGuiEx.LineCentered("###AhAutoStartLock", () => {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(ImGuiColors.DalamudOrange, UIStrings.Hard_Quit_Status);
+            ImGui.SameLine();
+            if (ImGui.SmallButton(UIStrings.Hard_Quit_Reenable))
+                RodFishingModule.ClearAutoStartLock();
         });
 
         ImGui.Separator();
@@ -221,18 +206,16 @@ public class PluginUi : Window, IDisposable {
 
     public static void ShowKofi() {
         ImGui.SameLine();
-        ImGui.PushStyleColor(ImGuiCol.Button, 0xFF000000 | 0x005E5BFF);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xDD000000 | 0x005E5BFF);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xAA000000 | 0x005E5BFF);
-
-        if (ImGui.Button("Ko-fi"))
-            Util.OpenLink(@"https://ko-fi.com/initialdet");
-
-        ImGui.PopStyleColor(3);
+        using (ImRaii.PushColor(ImGuiCol.Button, 0xFF000000 | 0x005E5BFF))
+        using (ImRaii.PushColor(ImGuiCol.ButtonActive, 0xDD000000 | 0x005E5BFF))
+        using (ImRaii.PushColor(ImGuiCol.ButtonHovered, 0xAA000000 | 0x005E5BFF)) {
+            if (ImGui.Button("Ko-fi"))
+                Util.OpenLink(@"https://ko-fi.com/initialdet");
+        }
     }
 
     private bool _openChangelog = false;
-    private static readonly FishingPresets _presets = Service.Configuration.HookPresets;
+    private static readonly FishingPresets _presets = Configuration.C.HookPresets;
 
     [Localizable(false)]
     private void DrawChangelog() {
@@ -244,9 +227,8 @@ public class PluginUi : Window, IDisposable {
             var changes = PluginChangelog.Versions;
 
             if (changes.Count > 0) {
-                ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                ImGui.TextWrapped($"{changes[0].VersionNumber}");
-                ImGui.PopStyleColor();
+                using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+                    ImGui.TextWrapped($"{changes[0].VersionNumber}");
                 ImGui.Separator();
 
                 //First value is the current Version

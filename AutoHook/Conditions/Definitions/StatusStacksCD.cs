@@ -1,13 +1,14 @@
 using Dalamud.Bindings.ImGui;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class StatusStacksCD : IConditionDefinition {
-    public string Id => nameof(StatusStacksCD);
     public string Name => "Status stacks";
     public ConditionScopeFlags AllowedScopes
         => ConditionScopeFlags.Hook | ConditionScopeFlags.FishIgnore | ConditionScopeFlags.AutoCast | ConditionScopeFlags.Spearfishing;
+
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetStatusIds(parameters).Count == 0 ? "select a status" : null;
 
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var ids = GetStatusIds(parameters);
@@ -29,4 +30,6 @@ public sealed class StatusStacksCD : IConditionDefinition {
         var stacks = GetInt(parameters, "minStacks", 1);
         return $"{names} stacks {ConditionParameterFormat.FormatIntCompare(parameters, "minStacks", stacks)}";
     }
+
+    public bool DescribeOmitsName => true;
 }

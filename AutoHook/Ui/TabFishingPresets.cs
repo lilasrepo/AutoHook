@@ -4,7 +4,6 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.ImGuiMethods;
-using Newtonsoft.Json;
 using System.Numerics;
 
 namespace AutoHook.Ui;
@@ -15,7 +14,10 @@ public class TabFishingPresets : BaseTab {
 
     public override OpenWindow Type => OpenWindow.FishingPreset;
 
-    private static readonly FishingPresets _basePreset = Service.Configuration.HookPresets;
+    private static readonly FishingPresets _basePreset = Configuration.C.HookPresets;
+
+    private const string PresetPayload = "AH_PRESET";
+    private const string FolderPayload = "AH_FOLDER";
 
     public static bool OpenPresetGen;
     private readonly PresetCreator PresetCreator = new();
@@ -60,17 +62,18 @@ public class TabFishingPresets : BaseTab {
             DrawList();
         }
         catch (Exception e) {
-            Svc.Log.Error(e, "[TabFishingPresets] Draw failed.");
+            IPluginLog.Get().Error(e, "[TabFishingPresets] Draw failed.");
         }
     }
 
     private static BasePresetConfig? displayed = _basePreset.SelectedPreset ?? _basePreset.DefaultPreset;
 
-    private static bool IsAnonymousPreset(CustomPresetConfig preset)
-        => preset.IsAnonymous;
-
     private static string GetAnonymousPresetDisplayName(string presetName)
         => presetName.StartsWith(CustomPresetConfig.AnonymousPresetPrefix, StringComparison.Ordinal) ? presetName[CustomPresetConfig.AnonymousPresetPrefix.Length..] : presetName;
+
+    private bool SearchActive => !string.IsNullOrWhiteSpace(_searchFilter);
+
+    private bool MatchesSearch(string name) => !SearchActive || name.Contains(_searchFilter.Trim(), StringComparison.InvariantCultureIgnoreCase);
 
     private void DrawList() {
         using var table = ImRaii.Table($"###PresetTable", 2, ImGuiTableFlags.Resizable);
@@ -80,6 +83,7 @@ public class TabFishingPresets : BaseTab {
         ImGui.TableSetupColumn($"###OptionColumn", ImGuiTableColumnFlags.WidthStretch, 2f);
         ImGui.TableSetupColumn($"###PresetColumn", ImGuiTableColumnFlags.WidthStretch, 1f);
         ImGui.TableNextColumn();
+        Configuration.EditingPreset = displayed as CustomPresetConfig;
         using (var left = ImRaii.Child($"###OptionSide"))
             DrawPresetOptions(displayed);
 
@@ -90,78 +94,48 @@ public class TabFishingPresets : BaseTab {
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         ImGui.InputTextWithHint("##PresetSearch", UIStrings.Search_Hint, ref _searchFilter, 128);
 
-        if (promptingForFolderName) {
+        if (promptingForFolderName)
             DrawCreateFolderPopup();
-        }
 
-        if (renameFolderId != null) {
+        if (renameFolderId != null)
             DrawRenameFolderPopup();
-        }
 
         using var list = ImRaii.ListBox("preset_list", ImGui.GetContentRegionAvail());
         if (!list)
             return;
 
-        var searchActive = !string.IsNullOrWhiteSpace(_searchFilter);
-        var searchFilter = searchActive ? _searchFilter.Trim() : string.Empty;
-        bool MatchesSearch(string name) => !searchActive || name.Contains(searchFilter, StringComparison.InvariantCultureIgnoreCase);
+        DrawGlobalPresetItem();
 
-        var presetsInFolders = BuildPresetsInFoldersSet();
-        var presetById = searchActive ? _basePreset.CustomPresets.ToDictionary(p => p.UniqueId) : null;
-
-        DrawGlobalPresetItem(searchActive, MatchesSearch);
-
-        var anonPresets = _basePreset.CustomPresets.Where(IsAnonymousPreset).ToList();
-        if (searchActive) {
-            anonPresets = [.. anonPresets.Where(p => MatchesSearch(p.PresetName) || MatchesSearch(GetAnonymousPresetDisplayName(p.PresetName)))];
-        }
-
+        var anonPresets = _basePreset.CustomPresets.Where(p => p.IsAnonymous && (MatchesSearch(p.PresetName) || MatchesSearch(GetAnonymousPresetDisplayName(p.PresetName)))).ToList();
         if (anonPresets.Count > 0)
-            DrawAnonymousPresetsSection(anonPresets, searchActive);
+            DrawAnonymousPresetsSection(anonPresets);
 
         ImGui.Separator();
 
-        // Draw folders
-        for (var folderIndex = 0; folderIndex < _basePreset.Folders.Count; folderIndex++) {
-            var folder = _basePreset.Folders[folderIndex];
-
-            // Only draw top-level folders here; child folders are drawn within their parents
+        // top-level folders; children are drawn inside their parents
+        var presetById = SearchActive ? _basePreset.CustomPresets.ToDictionary(p => p.UniqueId) : null;
+        for (var i = 0; i < _basePreset.Folders.Count; i++) {
+            var folder = _basePreset.Folders[i];
             if (folder.ParentFolderId.HasValue)
                 continue;
-            if (searchActive) {
-                var folderNameMatches = MatchesSearch(folder.FolderName);
-                var anyPresetMatches = GetAllPresetIdsInFolderTree(folder).Any(id => {
-                    if (presetById == null || !presetById.TryGetValue(id, out var p))
-                        return false;
-                    return !IsAnonymousPreset(p) && MatchesSearch(p.PresetName);
-                });
-                if (!folderNameMatches && !anyPresetMatches)
-                    continue;
-            }
+            if (presetById != null && !MatchesSearch(folder.FolderName)
+                && !_basePreset.PresetIdsInTree(folder).Any(id => presetById.TryGetValue(id, out var p) && !p.IsAnonymous && MatchesSearch(p.PresetName)))
+                continue;
 
-            DrawFolder(folder, folderIndex);
+            DrawFolder(folder);
         }
 
-        // Draw non-folder presets
+        var presetsInFolders = _basePreset.Folders.SelectMany(f => f.PresetIds).ToHashSet();
         var customPresets = _basePreset.CustomPresets;
         for (var i = 0; i < customPresets.Count; i++) {
             var preset = customPresets[i];
-
-            if (presetsInFolders.Contains(preset.UniqueId))
-                continue;
-
-            if (IsAnonymousPreset(preset))
-                continue;
-
-            if (searchActive && !MatchesSearch(preset.PresetName))
-                continue;
-
-            DrawItem(preset, i);
+            if (!presetsInFolders.Contains(preset.UniqueId) && !preset.IsAnonymous && MatchesSearch(preset.PresetName))
+                DrawPresetRow(preset, draggable: true);
         }
     }
 
-    private void DrawGlobalPresetItem(bool searchActive, Func<string, bool> matchesSearch) {
-        if (searchActive && !matchesSearch(UIStrings.GlobalPreset))
+    private void DrawGlobalPresetItem() {
+        if (!MatchesSearch(UIStrings.GlobalPreset))
             return;
 
         DrawUtil.Info(UIStrings.GlobalPresetHelpText);
@@ -177,15 +151,15 @@ public class TabFishingPresets : BaseTab {
 
                 if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) {
                     _basePreset.SelectedPreset = null;
-                    Service.Save();
+                    Configuration.Save();
                 }
             }
         }
     }
 
-    private void DrawAnonymousPresetsSection(List<CustomPresetConfig> anonPresets, bool searchActive) {
+    private void DrawAnonymousPresetsSection(List<CustomPresetConfig> anonPresets) {
         var headerFlags = ImGuiTreeNodeFlags.None;
-        if (searchActive || anonPresets.Any(p => _basePreset.SelectedGuid == p.UniqueId.ToString()))
+        if (SearchActive || anonPresets.Any(p => _basePreset.SelectedGuid == p.UniqueId.ToString()))
             headerFlags = ImGuiTreeNodeFlags.DefaultOpen;
 
         if (!ImGui.CollapsingHeader(string.Format(UIStrings.AnonymousPresets_Header, anonPresets.Count), headerFlags))
@@ -193,14 +167,14 @@ public class TabFishingPresets : BaseTab {
 
         using var indent = ImRaii.PushIndent(10.Scaled());
         foreach (var preset in anonPresets)
-            DrawAnonymousItem(preset);
+            DrawPresetRow(preset, draggable: false);
     }
 
-    private void DrawAnonymousItem(CustomPresetConfig preset) {
+    private void DrawPresetRow(CustomPresetConfig preset, bool draggable) {
         using var id = ImRaii.PushId(preset.UniqueId.ToString());
         var selected = _basePreset.SelectedGuid == preset.UniqueId.ToString();
         var color = selected ? ImGuiColors.DalamudOrange : ImGuiColors.DalamudWhite;
-        using (var a = ImRaii.PushColor(ImGuiCol.Text, color)) {
+        using (ImRaii.PushColor(ImGuiCol.Text, color)) {
             if (ImGui.Selectable((selected ? "> " : "") + preset.PresetName,
                     displayed?.UniqueId == preset.UniqueId,
                     ImGuiSelectableFlags.AllowDoubleClick)) {
@@ -208,426 +182,85 @@ public class TabFishingPresets : BaseTab {
 
                 if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) {
                     _basePreset.SelectedPreset = selected ? null : preset;
-                    Service.Save();
+                    Configuration.Save();
                 }
             }
         }
 
-        DrawUtil.HoveredTooltip(UIStrings.RightClickOptions);
+        if (draggable) {
+            DragSource(PresetPayload, preset.UniqueId, $"{UIStrings.Moving_} {preset.PresetName}");
+            if (ImGui.BeginDragDropTarget()) {
+                if (AcceptDrop(PresetPayload, out var presetId))
+                    _basePreset.MovePresetTo(presetId, preset);
+                if (AcceptDrop(FolderPayload, out var folderId) && _basePreset.FindFolder(folderId) is { } moving)
+                    _basePreset.MoveFolderBeside(moving, preset);
+                ImGui.EndDragDropTarget();
+            }
+        }
 
+        ImGui.TooltipOnHover(UIStrings.RightClickOptions);
         DrawPresetContext(preset);
     }
 
-    private HashSet<Guid> BuildPresetsInFoldersSet() {
-        var result = new HashSet<Guid>();
-        foreach (var folder in _basePreset.Folders) {
-            foreach (var presetId in folder.PresetIds)
-                result.Add(presetId);
-        }
-
-        return result;
+    private static void DragSource(string type, Guid id, string label) {
+        if (!ImGui.BeginDragDropSource())
+            return;
+        ImGuiDragDrop.SetDragDropPayload(type, id);
+        ImGui.Text(label);
+        ImGui.EndDragDropSource();
     }
 
-    private List<Guid> GetAllPresetIdsInFolderTree(PresetFolder rootFolder) {
-        var result = new List<Guid>();
-        Collect(rootFolder, result);
-        return result;
-
-        static void Collect(PresetFolder folder, List<Guid> acc) {
-            acc.AddRange(folder.PresetIds);
-
-            for (var i = 0; i < _basePreset.Folders.Count; i++) {
-                var child = _basePreset.Folders[i];
-                if (child.ParentFolderId == folder.UniqueId) {
-                    Collect(child, acc);
-                }
-            }
-        }
-    }
-
-    private void CopyFolderTree(PresetFolder source, Guid? parentFolderId, bool prefixName) {
-        var newFolder = new PresetFolder(prefixName ? $"Copy_{source.FolderName}" : source.FolderName) {
-            ParentFolderId = parentFolderId,
-            IsExpanded = source.IsExpanded
-        };
-
-        foreach (var presetId in source.PresetIds) {
-            var originalPreset = _basePreset.CustomPresets.FirstOrDefault(p => p.UniqueId == presetId);
-            if (originalPreset == null)
-                continue;
-
-            var json = JsonConvert.SerializeObject(originalPreset);
-            var presetCopy = JsonConvert.DeserializeObject<CustomPresetConfig>(json);
-            presetCopy!.UniqueId = Guid.NewGuid();
-            presetCopy.PresetName = originalPreset.PresetName;
-
-            _basePreset.CustomPresets.Add(presetCopy);
-            newFolder.AddPreset(presetCopy.UniqueId);
-        }
-
-        _basePreset.Folders.Add(newFolder);
-
-        foreach (var childFolder in _basePreset.Folders.Where(f => f.ParentFolderId == source.UniqueId))
-            CopyFolderTree(childFolder, newFolder.UniqueId, prefixName: false);
-    }
-
-    private bool IsFolderDescendantOf(PresetFolder potentialAncestor, PresetFolder candidate) {
-        var currentParentId = candidate.ParentFolderId;
-        while (currentParentId.HasValue) {
-            if (currentParentId.Value == potentialAncestor.UniqueId)
-                return true;
-
-            var parent = _basePreset.Folders.FirstOrDefault(f => f.UniqueId == currentParentId.Value);
-            if (parent == null)
-                break;
-
-            currentParentId = parent.ParentFolderId;
-        }
-
-        return false;
-    }
+    private static bool AcceptDrop(string type, out Guid id)
+        => ImGuiDragDrop.AcceptDragDropPayload(type, out id) && ImGui.IsMouseReleased(ImGuiMouseButton.Left);
 
     private bool FolderContainsSelectedPreset(PresetFolder folder) {
-        var selected = _basePreset.SelectedPreset;
-        if (selected == null)
+        if (_basePreset.SelectedPreset is not { } selected || _basePreset.GetFolderContainingPreset(selected.UniqueId) is not { } containing)
             return false;
-
-        if (folder.PresetIds.Contains(selected.UniqueId))
-            return true;
-
-        var containingFolder = _basePreset.Folders.FirstOrDefault(f => f.PresetIds.Contains(selected.UniqueId));
-        return containingFolder != null && IsFolderDescendantOf(folder, containingFolder);
+        return containing == folder || _basePreset.IsDescendantOf(folder, containing);
     }
 
-    private int GetFolderImmediateItemCount(PresetFolder folder) {
-        var directChildFolderCount = _basePreset.Folders.Count(f => f.ParentFolderId == folder.UniqueId);
-        return folder.PresetIds.Count + directChildFolderCount;
-    }
-
-    private void DrawFolder(PresetFolder folder, int folderIndex) {
+    private void DrawFolder(PresetFolder folder) {
         bool isOpen;
         using (var id = ImRaii.PushId($"folder_{folder.UniqueId}")) {
-            var icon = folder.IsExpanded ? FontAwesomeIcon.FolderOpen : FontAwesomeIcon.Folder;
-
-            var containsSelectedPreset = FolderContainsSelectedPreset(folder);
-            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudOrange, containsSelectedPreset)) {
-                // Display folder name with item count
-                var displayName = $"{folder.FolderName} ({GetFolderImmediateItemCount(folder)})";
-
-                // Draw folder with tree node
-                isOpen = ImGui.TreeNodeEx(displayName,
+            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudOrange, FolderContainsSelectedPreset(folder))) {
+                var itemCount = folder.PresetIds.Count + _basePreset.ChildFolders(folder).Count();
+                isOpen = ImGui.TreeNodeEx($"{folder.FolderName} ({itemCount})",
                     ImGuiTreeNodeFlags.AllowItemOverlap |
                     ImGuiTreeNodeFlags.SpanAvailWidth |
                     (folder.IsExpanded ? ImGuiTreeNodeFlags.DefaultOpen : 0));
             }
 
-            // Handle drag and drop onto folder
             if (ImGui.BeginDragDropTarget()) {
-                // Accept preset drops from outside folders
-                if (ImGuiDragDrop.AcceptDragDropPayload("PRESET_ORDER", out int itemIndex)) {
-                    if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                        var preset = _basePreset.CustomPresets[itemIndex];
-                        folder.AddPreset(preset.UniqueId);
-                        Service.Save();
-                    }
-                }
-
-                // Accept preset drops from inside folders
-                if (ImGuiDragDrop.AcceptDragDropPayload("PRESET_IN_FOLDER", out Guid presetId)) {
-                    if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                        // First, find which folder this preset is coming from
-                        PresetFolder? sourceFolder = null;
-                        foreach (var otherFolder in _basePreset.Folders) {
-                            if (otherFolder.PresetIds.Contains(presetId)) {
-                                sourceFolder = otherFolder;
-                                break;
-                            }
-                        }
-
-                        // Now handle the move
-                        if (sourceFolder != null && sourceFolder.UniqueId != folder.UniqueId) {
-                            // Remove from source folder
-                            var sourcePresetIds = new List<Guid>(sourceFolder.PresetIds);
-                            sourcePresetIds.Remove(presetId);
-                            sourceFolder.PresetIds = sourcePresetIds;
-
-                            // Add to target folder if not already there
-                            if (!folder.PresetIds.Contains(presetId)) {
-                                folder.AddPreset(presetId);
-                            }
-
-                            Service.Save();
-                        }
-                        else if (sourceFolder == null) {
-                            // If not found in any folder (shouldn't happen, but just in case)
-                            folder.AddPreset(presetId);
-                            Service.Save();
-                        }
-                    }
-                }
-
+                if (AcceptDrop(PresetPayload, out var presetId))
+                    _basePreset.MovePresetToFolder(presetId, folder);
+                if (AcceptDrop(FolderPayload, out var folderId) && _basePreset.FindFolder(folderId) is { } moving)
+                    _basePreset.MoveFolderOnto(moving, folder);
                 ImGui.EndDragDropTarget();
             }
 
-            // Folder drag source
-            if (ImGui.BeginDragDropSource()) {
-                ImGuiDragDrop.SetDragDropPayload("FOLDER_ORDER", folderIndex);
-                ImGui.Text($"{UIStrings.MovingFolder_} {folder.FolderName}");
-
-                ImGui.EndDragDropSource();
-            }
-
-            // Handle folder reparenting / reordering by dropping one folder onto another
-            if (ImGui.BeginDragDropTarget()) {
-                if (ImGuiDragDrop.AcceptDragDropPayload("FOLDER_ORDER", out int sourceFolderIndex)) {
-                    if (ImGui.IsMouseReleased(ImGuiMouseButton.Left) && sourceFolderIndex != folderIndex) {
-                        if (sourceFolderIndex >= 0 && sourceFolderIndex < _basePreset.Folders.Count) {
-                            var movingFolder = _basePreset.Folders[sourceFolderIndex];
-
-                            // If both folders share the same parent, treat drop as a reorder within that level
-                            if (movingFolder.ParentFolderId == folder.ParentFolderId) {
-                                _basePreset.Folders.RemoveAt(sourceFolderIndex);
-                                var targetIndex = _basePreset.Folders.IndexOf(folder);
-                                if (targetIndex < 0) {
-                                    // Fallback: append if target somehow not found
-                                    _basePreset.Folders.Add(movingFolder);
-                                }
-                                else {
-                                    _basePreset.Folders.Insert(targetIndex, movingFolder);
-                                }
-                                Service.Save();
-                            }
-                            else {
-                                // Special-case: if dropping a parent onto its direct child, swap places
-                                if (folder.ParentFolderId == movingFolder.UniqueId) {
-                                    var oldParent = movingFolder.ParentFolderId;
-                                    movingFolder.ParentFolderId = folder.UniqueId;
-                                    folder.ParentFolderId = oldParent;
-                                    Service.Save();
-                                }
-                                // Otherwise, prevent creating cycles (cannot parent a folder under its own descendant)
-                                else if (!IsFolderDescendantOf(movingFolder, folder)) {
-                                    movingFolder.ParentFolderId = folder.UniqueId;
-                                    Service.Save();
-                                }
-                            }
-                        }
-                    }
-                }
-
-                ImGui.EndDragDropTarget();
-            }
-
-            // Right click for context menu
+            DragSource(FolderPayload, folder.UniqueId, $"{UIStrings.MovingFolder_} {folder.FolderName}");
             DrawFolderContextMenu(folder);
 
-            // Update folder expand state
             if (isOpen != folder.IsExpanded) {
                 folder.IsExpanded = isOpen;
-                Service.Save();
+                Configuration.Save();
             }
         }
 
-        // Draw folder contents if expanded
-        if (isOpen) {
-            // Draw child folders
-            for (var childIndex = 0; childIndex < _basePreset.Folders.Count; childIndex++) {
-                var childFolder = _basePreset.Folders[childIndex];
-                if (childFolder.ParentFolderId == folder.UniqueId) {
-                    DrawFolder(childFolder, childIndex);
-                }
-            }
+        if (!isOpen)
+            return;
 
+        foreach (var child in _basePreset.ChildFolders(folder).ToList())
+            DrawFolder(child);
+
+        using (ImRaii.PushIndent(10.Scaled())) {
             foreach (var presetId in folder.PresetIds) {
-                var preset = _basePreset.CustomPresets.FirstOrDefault(p => p.UniqueId == presetId);
-                if (preset != null) {
-                    if (IsAnonymousPreset(preset))
-                        continue;
-
-                    if (!string.IsNullOrWhiteSpace(_searchFilter) &&
-                        !preset.PresetName.Contains(_searchFilter.Trim(), StringComparison.InvariantCultureIgnoreCase))
-                        continue;
-
-                    var index = _basePreset.CustomPresets.IndexOf(preset);
-                    DrawItemInFolder(preset, index, folder);
-                }
-            }
-
-            ImGui.TreePop();
-        }
-    }
-
-    private void DrawItemInFolder(CustomPresetConfig preset, int i, PresetFolder folder) {
-        using var id = ImRaii.PushId(preset.UniqueId.ToString());
-        var selected = _basePreset.SelectedGuid == preset.UniqueId.ToString();
-        var color = selected ? ImGuiColors.DalamudOrange : ImGuiColors.DalamudWhite;
-
-        // Indent to show hierarchy
-        ImGui.Indent(10.Scaled());
-
-        using (var a = ImRaii.PushColor(ImGuiCol.Text, color)) {
-            if (ImGui.Selectable((selected ? "> " : "") + preset.PresetName,
-                    displayed?.UniqueId == preset.UniqueId,
-                    ImGuiSelectableFlags.AllowDoubleClick)) {
-                displayed = preset;
-
-                if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) {
-                    _basePreset.SelectedPreset = selected ? null : preset;
-                    Service.Save();
-                }
+                if (_basePreset.CustomPresets.Find(p => p.UniqueId == presetId) is { IsAnonymous: false } preset && MatchesSearch(preset.PresetName))
+                    DrawPresetRow(preset, draggable: true);
             }
         }
 
-        ImGui.Unindent(10.Scaled());
-
-        if (ImGui.BeginDragDropSource()) {
-            // Use a different drag type to identify presets from folders
-            ImGuiDragDrop.SetDragDropPayload("PRESET_IN_FOLDER", preset.UniqueId);
-            ImGui.Text($"{UIStrings.Moving_} {preset.PresetName}");
-            ImGui.EndDragDropSource();
-        }
-
-        if (ImGui.BeginDragDropTarget()) {
-            if (ImGuiDragDrop.AcceptDragDropPayload("PRESET_IN_FOLDER", out Guid presetId)) {
-                if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                    try {
-                        // Find where to place in the folder
-                        var targetIndex = folder.PresetIds.IndexOf(preset.UniqueId);
-                        if (targetIndex >= 0) {
-                            // Create a new list to avoid modifying the collection during enumeration
-                            var newPresetIds = new List<Guid>(folder.PresetIds);
-
-                            // Find the current index of the preset being moved
-                            var currentIndex = newPresetIds.IndexOf(presetId);
-
-                            // Only reorder if the preset is in this folder
-                            if (currentIndex >= 0) {
-                                // Remove from current position and insert at target position
-                                newPresetIds.RemoveAt(currentIndex);
-                                newPresetIds.Insert(targetIndex, presetId);
-
-                                // Replace the folder's preset list with our reordered one
-                                folder.PresetIds = newPresetIds;
-                                Service.Save();
-                            }
-                        }
-                    }
-                    catch (Exception ex) {
-                        Svc.Log.Error(ex, "[TabFishingPresets] Error reordering presets.");
-                    }
-                }
-            }
-
-            // Allow dropping a folder here to reparent it to this preset's folder level
-            if (ImGuiDragDrop.AcceptDragDropPayload("FOLDER_ORDER", out int sourceFolderIndex)) {
-                if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                    if (sourceFolderIndex >= 0 && sourceFolderIndex < _basePreset.Folders.Count) {
-                        var movingFolder = _basePreset.Folders[sourceFolderIndex];
-
-                        // Determine target folder level (the folder that contains this preset)
-                        var targetFolder = _basePreset.GetFolderContainingPreset(preset.UniqueId);
-
-                        // If the preset is in the moving folder's subtree, ignore to avoid cycles
-                        if (targetFolder != null && (targetFolder.UniqueId == movingFolder.UniqueId || IsFolderDescendantOf(movingFolder, targetFolder))) {
-                            // do nothing
-                        }
-                        else {
-                            // If preset is in a folder, become sibling at that level; otherwise become root-level
-                            movingFolder.ParentFolderId = targetFolder?.UniqueId;
-                            Service.Save();
-                        }
-                    }
-                }
-            }
-
-            ImGui.EndDragDropTarget();
-        }
-
-        DrawUtil.HoveredTooltip(UIStrings.RightClickOptions);
-
-        DrawPresetContext(preset);
-    }
-
-    private void DrawItem(CustomPresetConfig preset, int i) {
-        using var id = ImRaii.PushId(preset.UniqueId.ToString());
-        var selected = _basePreset.SelectedGuid == preset.UniqueId.ToString();
-        var color = selected ? ImGuiColors.DalamudOrange : ImGuiColors.DalamudWhite;
-        using (var a = ImRaii.PushColor(ImGuiCol.Text, color)) {
-            if (ImGui.Selectable((selected ? "> " : "") + preset.PresetName,
-                    displayed?.UniqueId == preset.UniqueId,
-                    ImGuiSelectableFlags.AllowDoubleClick)) {
-                displayed = preset;
-
-                if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) {
-                    _basePreset.SelectedPreset = selected ? null : preset;
-                    Service.Save();
-                }
-            }
-        }
-
-        if (ImGui.BeginDragDropSource()) {
-            ImGuiDragDrop.SetDragDropPayload("PRESET_ORDER", i);
-            ImGui.Text($"{UIStrings.Moving_} {preset.PresetName}");
-            ImGui.EndDragDropSource();
-        }
-
-        if (ImGui.BeginDragDropTarget()) {
-            if (ImGuiDragDrop.AcceptDragDropPayload("PRESET_ORDER", out int itemIndex)) {
-                if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                    _basePreset.SwapIndex(itemIndex, i);
-                }
-            }
-
-            // Handle dropping from folders
-            if (ImGuiDragDrop.AcceptDragDropPayload("PRESET_IN_FOLDER", out Guid presetId)) {
-                if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                    // Remove from any folder
-                    foreach (var folder in _basePreset.Folders) {
-                        folder.RemovePreset(presetId);
-                    }
-
-                    // Reorder in the main list if needed
-                    var draggedPreset = _basePreset.CustomPresets.FirstOrDefault(p => p.UniqueId == presetId);
-                    var targetPreset = _basePreset.CustomPresets[i];
-                    if (draggedPreset != null && targetPreset != null) {
-                        var draggedIndex = _basePreset.CustomPresets.IndexOf(draggedPreset);
-                        if (draggedIndex >= 0) {
-                            _basePreset.SwapIndex(draggedIndex, i);
-                        }
-                    }
-
-                    Service.Save();
-                }
-            }
-
-            // Allow dropping a folder here to reparent it to this preset's level
-            if (ImGuiDragDrop.AcceptDragDropPayload("FOLDER_ORDER", out int sourceFolderIndex)) {
-                if (ImGui.IsMouseReleased(ImGuiMouseButton.Left)) {
-                    if (sourceFolderIndex >= 0 && sourceFolderIndex < _basePreset.Folders.Count) {
-                        var movingFolder = _basePreset.Folders[sourceFolderIndex];
-
-                        // Determine target folder level (the folder that contains this preset)
-                        var targetFolder = _basePreset.GetFolderContainingPreset(preset.UniqueId);
-
-                        // If the preset is in the moving folder's subtree, ignore to avoid cycles
-                        if (targetFolder != null && (targetFolder.UniqueId == movingFolder.UniqueId || IsFolderDescendantOf(movingFolder, targetFolder))) {
-                            // do nothing
-                        }
-                        else {
-                            // If preset is in a folder, become sibling at that level; otherwise become root-level
-                            movingFolder.ParentFolderId = targetFolder?.UniqueId;
-                            Service.Save();
-                        }
-                    }
-                }
-            }
-
-            ImGui.EndDragDropTarget();
-        }
-
-        DrawUtil.HoveredTooltip(UIStrings.RightClickOptions);
-
-        DrawPresetContext(preset);
+        ImGui.TreePop();
     }
 
     private void DrawPresetOptions(BasePresetConfig? preset) {
@@ -642,19 +275,36 @@ public class TabFishingPresets : BaseTab {
     private void DrawPresetButtons() {
         if (ImGuiComponents.IconButton(FontAwesomeIcon.ArrowsSpin))
             OpenPresetGen = !OpenPresetGen;
-        DrawUtil.HoveredTooltip(UIStrings.PresetGenerator);
+        ImGui.TooltipOnHover(UIStrings.PresetGenerator);
 
         ImGui.SameLine(0, 3.Scaled());
         if (ImGuiComponents.IconButton(FontAwesomeIcon.FolderPlus)) {
             promptingForFolderName = true;
             _parentFolderForNewFolder = null;
         }
-        DrawUtil.HoveredTooltip(UIStrings.CreateFolder);
+        ImGui.TooltipOnHover(UIStrings.CreateFolder);
 
         ImGui.SameLine(0, 3.Scaled());
         DrawUtil.DrawAddNewPresetButton(_basePreset);
         ImGui.SameLine(0, 3.Scaled());
+
+        var exportTarget = displayed == _basePreset.DefaultPreset ? null : displayed;
+        using (ImRaii.Disabled(exportTarget == null)) {
+            if (ImGuiComponents.IconButton(FontAwesomeIcon.FileExport) && exportTarget != null) {
+                ImGui.SetClipboardText(Configuration.ExportPreset(exportTarget));
+                Notify.Success(UIStrings.PresetExportedToTheClipboard);
+            }
+        }
+        ImGui.TooltipOnHover(UIStrings.ExportPresetToClipboard);
+
+        ImGui.SameLine(0, 3.Scaled());
         DrawCombinedImport();
+        ImGui.SameLine(0, 3.Scaled());
+        DrawUtil.DrawDeletePresetButton(_basePreset, displayed == _basePreset.DefaultPreset ? null : displayed);
+
+        if (displayed != null && displayed != _basePreset.DefaultPreset && _basePreset.GetPreset(displayed.UniqueId) == null) {
+            displayed = _basePreset.SelectedPreset ?? _basePreset.DefaultPreset;
+        }
     }
 
     private void ClearFolderImportSelectionState() {
@@ -722,36 +372,17 @@ public class TabFishingPresets : BaseTab {
         }
     }
 
-    private void DrawImportFolderNode(PresetFolder folder, List<PresetFolder> allFolders, List<CustomPresetConfig> allPresets) {
-        var children = allFolders.Where(f => f.ParentFolderId == folder.UniqueId).ToList();
-        var directPresets = allPresets.Where(p => folder.PresetIds.Contains(p.UniqueId)).ToList();
-        var flags = ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.FramePadding;
-
-        using var tree = ImRaii.TreeNode($"{folder.FolderName} ({directPresets.Count + children.Count})###import-folder-{folder.UniqueId}", flags);
-        if (!tree)
-            return;
-
-        foreach (var child in children)
-            DrawImportFolderNode(child, allFolders, allPresets);
-
-        foreach (var preset in directPresets)
-            DrawImportPresetRow(preset);
-    }
-
-    private void DrawImportFolderTree(PresetFolder root, List<PresetFolder> allFolders, List<CustomPresetConfig> allPresets) {
-        var children = allFolders.Where(f => f.ParentFolderId == root.UniqueId).ToList();
-        var directPresets = allPresets.Where(p => root.PresetIds.Contains(p.UniqueId)).ToList();
-
-        if (children.Count == 0) {
-            foreach (var preset in directPresets)
-                DrawImportPresetRow(preset);
-            return;
+    // root's contents are drawn flat; nested folders get a tree node each
+    private void DrawImportFolderContents(PresetFolder folder, List<PresetFolder> allFolders, List<CustomPresetConfig> allPresets) {
+        foreach (var child in allFolders.Where(f => f.ParentFolderId == folder.UniqueId).ToList()) {
+            var childCount = child.PresetIds.Count + allFolders.Count(f => f.ParentFolderId == child.UniqueId);
+            using var tree = ImRaii.TreeNode($"{child.FolderName} ({childCount})###import-folder-{child.UniqueId}",
+                ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.FramePadding);
+            if (tree)
+                DrawImportFolderContents(child, allFolders, allPresets);
         }
 
-        foreach (var child in children)
-            DrawImportFolderNode(child, allFolders, allPresets);
-
-        foreach (var preset in directPresets)
+        foreach (var preset in allPresets.Where(p => folder.PresetIds.Contains(p.UniqueId)).ToList())
             DrawImportPresetRow(preset);
     }
 
@@ -781,7 +412,7 @@ public class TabFishingPresets : BaseTab {
                 }
             }
 
-            DrawUtil.HoveredTooltip(UIStrings.ImportPresetOrFolder);
+            ImGui.TooltipOnHover(UIStrings.ImportPresetOrFolder);
 
             ImGui.SetNextWindowSize(new Vector2(520.Scaled(), 460.Scaled()), ImGuiCond.FirstUseEver);
             using var popup = ImRaii.Popup("import_new_preset");
@@ -807,7 +438,7 @@ public class TabFishingPresets : BaseTab {
                     var treeHeight = Math.Max(180.Scaled(), ImGui.GetContentRegionAvail().Y - 52.Scaled());
                     using (var treeChild = ImRaii.Child("##import_folder_tree", new Vector2(0, treeHeight), true)) {
                         if (treeChild)
-                            DrawImportFolderTree(folder, folders, presets);
+                            DrawImportFolderContents(folder, folders, presets);
                     }
 
                     ImGui.Separator();
@@ -831,14 +462,8 @@ public class TabFishingPresets : BaseTab {
                                 preset.PresetName = newName;
                         }
 
-                        var result = PresetImport.ImportFolderTree(
-                            _basePreset,
-                            folder,
-                            folders,
-                            presets,
-                            new PresetImportOptions { SelectedPresetIds = selectedPresetIds });
-
-                        Service.Save();
+                        var result = PresetImport.ImportFolderTree(_basePreset, folder, folders, presets, new PresetImportOptions { SelectedPresetIds = selectedPresetIds });
+                        Configuration.Save();
                         Notify.Success($"Folder imported with {result.ImportedPresets} presets");
 
                         ClearFolderImportState();
@@ -853,44 +478,20 @@ public class TabFishingPresets : BaseTab {
                     }
                 }
                 else if (!_isImportingFolder && _tempImportPreset != null) {
-                    // Handle preset import - EXACTLY matching the DrawImportPreset method
-                    var name = _tempImportPreset.PresetName;
-
-                    if (_tempImportPreset.PresetName.StartsWith(@"[Old Version]"))
-                        ImGui.TextColored(ImGuiColors.ParsedOrange, UIStrings.Old_Preset_Warning);
-                    else
-                        ImGui.TextWrapped(UIStrings.ImportThisPreset);
-
-                    if (ImGui.InputText(UIStrings.PresetName, ref name, 64, ImGuiInputTextFlags.AutoSelectAll))
-                        _tempImportPreset.RenamePreset(name);
-
-                    if (ImGui.Button(UIStrings.Import, new Vector2(120.Scaled(), 0))) {
-                        if (_tempImportPreset is CustomPresetConfig custom) {
-                            PresetImport.ImportPresets(
-                                _basePreset,
-                                [custom],
-                                new PresetImportOptions { SelectFirst = true });
+                    if (DrawUtil.DrawPendingImportPreset(_tempImportPreset, p => {
+                        if (p is CustomPresetConfig custom) {
+                            PresetImport.ImportPresets(_basePreset, [custom], new PresetImportOptions { SelectFirst = true });
                         }
                         else {
-                            _basePreset.AddNewPreset(_tempImportPreset);
+                            _basePreset.AddNewPreset(p);
                         }
-
+                    }, new Vector2(120.Scaled(), 0)))
                         _tempImportPreset = null;
-                        Service.Save();
-                        ImGui.CloseCurrentPopup();
-                    }
-
-                    ImGui.SameLine();
-
-                    if (ImGui.Button(UIStrings.DrawImportExport_Cancel, new Vector2(120.Scaled(), 0))) {
-                        _tempImportPreset = null;
-                        ImGui.CloseCurrentPopup();
-                    }
                 }
             }
         }
         catch (Exception e) {
-            Svc.Log.Error(e.ToString());
+            IPluginLog.Get().Error(e.ToString());
             Notify.Error(e.Message);
         }
     }
@@ -911,10 +512,7 @@ public class TabFishingPresets : BaseTab {
 
             if (ImGui.Button(UIStrings.Create, new Vector2(120.Scaled(), 0))) {
                 if (!string.IsNullOrWhiteSpace(newFolderName)) {
-                    if (_parentFolderForNewFolder.HasValue)
-                        _basePreset.AddNewFolder(newFolderName, _parentFolderForNewFolder.Value);
-                    else
-                        _basePreset.AddNewFolder(newFolderName);
+                    _basePreset.AddNewFolder(newFolderName, _parentFolderForNewFolder);
                     newFolderName = string.Empty;
                     promptingForFolderName = false;
                     _parentFolderForNewFolder = null;
@@ -948,10 +546,9 @@ public class TabFishingPresets : BaseTab {
 
             if (ImGui.Button(UIStrings.Rename, new Vector2(120.Scaled(), 0))) {
                 if (!string.IsNullOrWhiteSpace(renameFolderName) && renameFolderId.HasValue) {
-                    var folder = _basePreset.Folders.FirstOrDefault(f => f.UniqueId == renameFolderId.Value);
-                    if (folder != null) {
+                    if (_basePreset.FindFolder(renameFolderId.Value) is { } folder) {
                         folder.FolderName = renameFolderName;
-                        Service.Save();
+                        Configuration.Save();
                     }
                     renameFolderName = string.Empty;
                     renameFolderId = null;
@@ -986,10 +583,8 @@ public class TabFishingPresets : BaseTab {
             renameFolderName = folder.FolderName;
         }
 
-        if (ImGui.Selectable(UIStrings.MakeACopy, false)) {
-            CopyFolderTree(folder, folder.ParentFolderId, prefixName: true);
-            Service.Save();
-        }
+        if (ImGui.Selectable(UIStrings.MakeACopy, false))
+            _basePreset.CopyFolder(folder);
 
         if (ImGui.Selectable(UIStrings.ExportFolderClipboard, false)) {
             var exportData = Configuration.ExportFolder(folder, _basePreset.CustomPresets, _basePreset.Folders);
@@ -997,71 +592,22 @@ public class TabFishingPresets : BaseTab {
             Notify.Success(UIStrings.FolderExported);
         }
 
-        var isEmpty = folder.PresetIds.Count == 0;
-        var hasChildFolders = _basePreset.Folders.Any(f => f.ParentFolderId == folder.UniqueId);
-        var hasContents = !isEmpty || hasChildFolders;
-
-        using (var disabled = ImRaii.Disabled(!ImGui.GetIO().KeyShift)) {
-            if (ImGui.Selectable(UIStrings.Delete, false, ImGuiSelectableFlags.DontClosePopups)) {
-                if (hasContents)
-                    _basePreset.RemoveFolderWithContents(folder.UniqueId);
-                else
-                    _basePreset.RemoveFolder(folder.UniqueId);
-                Service.Save();
-            }
-        }
-
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.SetTooltip(UIStrings.HoldShiftToDelete);
-        }
-    }
-
-    public static void DrawPresetContext(BasePresetConfig preset) {
-        if (preset == null)
-            return;
-
-        using var ctx = ImRaii.ContextPopupItem(@$"PresetOptions###{preset.PresetName}");
-        if (!ctx.Success) return;
-
-        var alreadySelected = _basePreset.SelectedPreset?.PresetName == preset.PresetName;
-        if (ImGui.Selectable(!alreadySelected ? UIStrings.SetActive : UIStrings.Deselect)) {
-            _basePreset.SelectedPreset = alreadySelected ? null : (CustomPresetConfig)preset;
-            Service.Save();
-        }
-
-        if (ImGui.Selectable(UIStrings.Rename, false, ImGuiSelectableFlags.DontClosePopups)) {
-            ImGui.OpenPopup(@$"PresetRenameName");
-        }
-
-        if (ImGui.Selectable(UIStrings.MakeACopy, false)) {
-            CopyPreset(preset);
-        }
-
-        DrawUtil.DrawRenamePreset(preset);
-
-        if (ImGui.Selectable(UIStrings.ExportPresetToClipboard, false)) {
-            ImGui.SetClipboardText(Configuration.ExportPreset(preset));
-            Notify.Success(UIStrings.PresetExportedToTheClipboard);
-        }
-
-        using (var disabled = ImRaii.Disabled(!ImGui.GetIO().KeyShift)) {
-            if (ImGui.Selectable(UIStrings.Delete, false, ImGuiSelectableFlags.DontClosePopups)) {
-                _basePreset.RemovePreset(preset.UniqueId);
-                displayed = null;
-                Service.Save();
-            }
+        using (ImRaii.Disabled(!ImGui.GetIO().KeyShift)) {
+            if (ImGui.Selectable(UIStrings.Delete, false, ImGuiSelectableFlags.DontClosePopups))
+                _basePreset.RemoveFolderWithContents(folder.UniqueId);
         }
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip(UIStrings.HoldShiftToDelete);
     }
 
-    private static void CopyPreset(BasePresetConfig preset) {
-        var json = JsonConvert.SerializeObject(preset);
-        var copy = JsonConvert.DeserializeObject<CustomPresetConfig>(json);
-        copy!.UniqueId = Guid.NewGuid();
-        copy.PresetName = $"Copy_{preset.PresetName}";
-        _basePreset.AddNewPreset(copy);
-        Service.Save();
+    public static void DrawPresetContext(BasePresetConfig preset) {
+        if (preset == null)
+            return;
+
+        var isActive = _basePreset.SelectedGuid == preset.UniqueId.ToString();
+        DrawUtil.DrawPresetContextMenu(_basePreset, preset, isActive,
+            toggleActive: () => _basePreset.SelectedPreset = isActive ? null : (CustomPresetConfig)preset,
+            onDeleted: () => displayed = _basePreset.SelectedPreset ?? _basePreset.DefaultPreset);
     }
 }

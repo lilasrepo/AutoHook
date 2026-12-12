@@ -1,11 +1,9 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class LureElapsedCD : IConditionDefinition {
-    public string Id => nameof(LureElapsedCD);
     public string Name => "Lure elapsed";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.Hook | ConditionScopeFlags.AutoCast;
 

@@ -389,7 +389,7 @@
       "punishlib": {
         "type": "Project",
         "dependencies": {
-          "ECommons": "[3.0.1.29, )"
+          "ECommons": "[3.2.1.15, )"
         }
       }
     }

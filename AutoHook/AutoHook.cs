@@ -1,5 +1,4 @@
 using AutoHook.Spearfishing;
-using AutoHook.Ui;
 using clib;
 using Dalamud.Game.Command;
 using Dalamud.Game.Gui.Dtr;
@@ -7,36 +6,32 @@ using Dalamud.Game.Text;
 using Dalamud.Plugin;
 using ECommons.EzDTR;
 using PunishLib;
+using System.Globalization;
 using System.Threading;
 
 namespace AutoHook;
 
-/* 
- * TODO: 
- * get rid of all other configs that could be conditions in auto casts et al. Migrate them to conditions.
+/*
+ * TODO:
  * stop movement while fishing
  * auto extract materia
  * move around to reduce fish weary
  */
 
 // porting-note(api13): upstream's entry point is croizat.clib's IAsyncDalamudPlugin pattern
-// (LoadAsync/DisposeAsync driven by CLibMain). clib publishes lib/net10.0-windows7.0 ONLY - all 82
-// published versions, 1.0.0 through 1.0.81, checked against nuget.org - so a net9 build cannot
-// reference it at any version. api13 Dalamud only offers the classic synchronous IDalamudPlugin,
+// (LoadAsync/DisposeAsync). api13 Dalamud only offers the classic synchronous IDalamudPlugin,
 // which is what this build uses. The load/dispose bodies are upstream's, unchanged except that the
-// two awaits are resolved synchronously; Configuration.LoadAsync already uses ConfigureAwait(false),
-// and a Dalamud plugin constructor carries no synchronisation context, so blocking here is safe.
+// awaits are resolved synchronously; a Dalamud plugin constructor carries no synchronisation
+// context, so blocking here is safe.
 public class AutoHook : IDalamudPlugin {
     private readonly IDalamudPluginInterface pluginInterface;
 
     public AutoHook(IDalamudPluginInterface pluginInterface) {
         this.pluginInterface = pluginInterface;
-        Load();
+        Load(CancellationToken.None);
     }
 
-    public string Name => UIStrings.AutoHook;
-
-    internal static AutoHook Plugin = null!;
+    public const string GlobalPresetName = "Global Preset";
 
     private const string CmdAhCfg = "/ahcfg";
     private const string CmdAh = "/autohook";
@@ -49,6 +44,7 @@ public class AutoHook : IDalamudPlugin {
     private const string CmdBait = "/bait";
     private const string CmdAgPreset = "/agpreset";
     private const string CmdAhReplay = "/ahreplay";
+    private const string CmdAhFish = "/ahfish";
 
     private static readonly Dictionary<string, string> CommandHelp = new()
     {
@@ -62,61 +58,63 @@ public class AutoHook : IDalamudPlugin {
         { CmdAhBait, UIStrings.SwitchFishBait },
         { CmdBait, UIStrings.SwitchFishBait },
         { CmdAgPreset, UIStrings.Set_agpreset_command },
-        { CmdAhReplay, UIStrings.Opens_Replay_Window }
+        { CmdAhReplay, UIStrings.Opens_Replay_Window },
+        { CmdAhFish, UIStrings.Opens_Fish_Data_Window }
     };
 
     private static PluginUi _pluginUi = null!;
     private static AutoGig _autoGig = null!;
-    private static ReplayManagementWindow _replayManagement = null!;
 
-    private void Load() {
+    private void Load(CancellationToken cancellationToken) {
         ECommonsMain.Init(pluginInterface, this, Module.DalamudReflector, Module.ObjectFunctions);
         // porting-note(api13): restored now that croizat.clib is vendored in-tree (net9-retargeted)
         // instead of being assumed net10-only and dropped. Only CLibModule.Automation, matching
         // upstream exactly - Svc.Navmesh/Svc.Windows are unconditional inside clib's own Svc.Init.
         CLibMain.Init(pluginInterface, this, CLibModule.Automation);
         PunishLibMain.Init(pluginInterface, "AutoHook", new AboutPlugin() { Developer = "InitialDet & croizat", Sponsor = "https://ko-fi.com/initialdet" });
-        Service.InitAsync(pluginInterface).AsTask().GetAwaiter().GetResult();
 
-        Plugin = this;
+        Configuration.C.Initiate();
+        Configuration.StartSaving();
+        UIStrings.Culture = new CultureInfo(Configuration.C.CurrentLanguage);
+
         _pluginUi = new PluginUi();
         _autoGig = new AutoGig();
-        _replayManagement = new ReplayManagementWindow();
 
         foreach (var (command, help) in CommandHelp) {
-            Svc.Commands.AddHandler(command, new CommandInfo(OnCommand) {
+            ICommandManager.Get().AddHandler(command, new CommandInfo(OnCommand) {
                 HelpMessage = help
             });
         }
 
-        GameRes.Initialize();
+        FishBaitCatalog.Get().InitializeAsync(cancellationToken).GetAwaiter().GetResult();
+        FishSpotCatalog.Get().InitializeAsync(cancellationToken).GetAwaiter().GetResult();
 
-        Svc.PluginInterface.UiBuilder.Draw += DrawUi;
-        Svc.PluginInterface.UiBuilder.OpenConfigUi += _pluginUi.Toggle;
-        Svc.PluginInterface.UiBuilder.OpenMainUi += _pluginUi.Toggle;
+        Svc.Interface.UiBuilder.Draw += DrawUi;
+        Svc.Interface.UiBuilder.OpenConfigUi += _pluginUi.Toggle;
+        Svc.Interface.UiBuilder.OpenMainUi += _pluginUi.Toggle;
 
         SetupDtr();
 
 #if DEBUG
-        if (Svc.ClientState.IsLoggedIn)
+        if (IClientState.Get().IsLoggedIn)
             _pluginUi.Toggle();
 #endif
     }
 
     public void Dispose() {
+        Configuration.StopSaving();
+        Configuration.FlushAsync(rebuildAll: true).GetAwaiter().GetResult();
         _pluginUi.Dispose();
         _autoGig.Dispose();
-        _replayManagement.Dispose();
-        Svc.PluginInterface.UiBuilder.Draw -= DrawUi;
-        Svc.PluginInterface.UiBuilder.OpenConfigUi -= _pluginUi.Toggle;
-        Svc.PluginInterface.UiBuilder.OpenMainUi -= _pluginUi.Toggle;
+        Svc.Interface.UiBuilder.Draw -= DrawUi;
+        Svc.Interface.UiBuilder.OpenConfigUi -= _pluginUi.Toggle;
+        Svc.Interface.UiBuilder.OpenMainUi -= _pluginUi.Toggle;
 
         foreach (var (command, _) in CommandHelp)
-            Svc.Commands.RemoveHandler(command);
+            ICommandManager.Get().RemoveHandler(command);
 
-        Service.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        CLibMain.Dispose();
         ECommonsMain.Dispose();
+        CLibMain.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
     private void OnCommand(string command, string args) {
@@ -126,26 +124,26 @@ public class AutoHook : IDalamudPlugin {
                 _pluginUi.Toggle();
                 break;
             case CmdAhOn:
-                Svc.Chat.Print(UIStrings.AutoHook_Enabled);
-                Service.Configuration.PluginEnabled = true;
+                IChatGui.Get().Print(UIStrings.AutoHook_Enabled);
+                Configuration.C.PluginEnabled = true;
                 break;
             case CmdAhOff:
-                Svc.Chat.Print(UIStrings.AutoHook_Disabled);
-                Service.Configuration.PluginEnabled = false;
+                IChatGui.Get().Print(UIStrings.AutoHook_Disabled);
+                Configuration.C.PluginEnabled = false;
                 break;
-            case CmdAhtg when Service.Configuration.PluginEnabled:
-                Svc.Chat.Print(UIStrings.AutoHook_Disabled);
-                Service.Configuration.PluginEnabled = false;
+            case CmdAhtg when Configuration.C.PluginEnabled:
+                IChatGui.Get().Print(UIStrings.AutoHook_Disabled);
+                Configuration.C.PluginEnabled = false;
                 break;
             case CmdAhtg:
-                Svc.Chat.Print(UIStrings.AutoHook_Enabled);
-                Service.Configuration.PluginEnabled = true;
+                IChatGui.Get().Print(UIStrings.AutoHook_Enabled);
+                Configuration.C.PluginEnabled = true;
                 break;
             case CmdAhPreset:
                 SetPreset(args);
                 break;
             case CmdAhStart:
-                Service.FishManager.StartFishing();
+                FishingSessionManager.Get().ManualStartFishing();
                 break;
             case CmdBait:
             case CmdAhBait:
@@ -153,78 +151,99 @@ public class AutoHook : IDalamudPlugin {
                 break;
             case CmdAgPreset:
                 SetGigPreset(args);
-                Service.ReplayManagement.Toggle();
+                WindowsService.Get().ReplayManagement.Toggle();
                 break;
             case CmdAhReplay:
-                _replayManagement.Toggle();
+                WindowsService.Get().ReplayManagement.Toggle();
+                break;
+            case CmdAhFish:
+                OpenFishData(args);
                 break;
         }
     }
 
-    private static void SwapBait(string args) {
-        var bait = GameRes.Baits.FirstOrDefault(f => f.Name.ToLower() == args.ToLower() || f.Id.ToString() == args);
-        FishingManager.ChangeBait((uint)bait?.Id!);
-    }
-
-    private static void SetPreset(string presetName) {
-        var preset = Service.Configuration.HookPresets.CustomPresets.FirstOrDefault(x => x.PresetName == presetName);
-        if (preset == null) {
-            Svc.Chat.Print(UIStrings.Preset_not_found);
+    private static void OpenFishData(string args) {
+        var window = WindowsService.Get().FishData;
+        var query = args.Trim();
+        if (query.Length == 0) {
+            window.Toggle();
             return;
         }
 
-        Service.Configuration.HookPresets.Select(preset, FishingPresets.ReasonManual);
-        Svc.Chat.Print(@$"{UIStrings.Preset_set_to_} {preset.PresetName}");
+        var fish = FishBaitCatalog.Get().Fishes.FirstOrDefault(f => f.Id.ToString() == query || f.Name.Equals(query, StringComparison.CurrentCultureIgnoreCase))
+                   ?? FishBaitCatalog.Get().Fishes.FirstOrDefault(f => f.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+        if (fish == null) {
+            IChatGui.Get().PrintError($"No fish found matching \"{query}\"");
+            return;
+        }
+        window.Open(fish.Id);
+    }
+
+    private static void SwapBait(string args) {
+        var bait = FishBaitCatalog.Get().Baits.FirstOrDefault(f => f.Name.Equals(args, StringComparison.CurrentCultureIgnoreCase) || f.Id.ToString() == args);
+        BaitComponent.ChangeBait((uint)bait?.Id!);
+    }
+
+    private static void SetPreset(string presetName) {
+        var preset = Configuration.C.HookPresets.CustomPresets.FirstOrDefault(x => x.PresetName == presetName);
+        if (preset == null) {
+            IChatGui.Get().Print(UIStrings.Preset_not_found);
+            return;
+        }
+
+        Configuration.C.HookPresets.Select(preset, FishingPresets.ReasonManual);
+        IChatGui.Get().Print(@$"{UIStrings.Preset_set_to_} {preset.PresetName}");
         Configuration.FlushAsync().GetAwaiter().GetResult();
     }
 
     private static void SetGigPreset(string presetName) {
         try {
-            var preset = Service.Configuration.AutoGigConfig.Presets.FirstOrDefault(x => x.PresetName == presetName);
+            var preset = Configuration.C.AutoGigConfig.Presets.FirstOrDefault(x => x.PresetName == presetName);
             if (preset == null) {
-                Svc.Chat.Print(@$"{UIStrings.Preset_not_found} - {presetName}");
+                IChatGui.Get().Print(@$"{UIStrings.Preset_not_found} - {presetName}");
                 return;
             }
 
-            Service.Configuration.AutoGigConfig.SelectedPreset = preset;
-            Svc.Chat.Print(@$"{UIStrings.Gig_preset_set_to_} {preset.PresetName}");
+            Configuration.C.AutoGigConfig.SetActivePreset(preset);
+            IChatGui.Get().Print(@$"{UIStrings.Gig_preset_set_to_} {preset.PresetName}");
             Configuration.FlushAsync().GetAwaiter().GetResult();
         }
         catch (Exception e) {
-            Svc.Log.Error(e, "[AutoHook] SetGigPreset failed.");
+            IPluginLog.Get().Error(e, "[AutoHook] SetGigPreset failed.");
         }
     }
 
     private static void DrawUi() {
-        Service.WindowSystem.Draw();
-        Service.FileDialog.Draw();
+        var windows = WindowsService.Get();
+        windows.WindowSystem.Draw();
+        windows.FileDialog.Draw();
         OceanFishingSpotOverlay.Draw();
     }
 
     private void SetupDtr() {
-        _ = new EzDtr(() => $"{((SeIconChar)0xE05E).ToIconString()} {(Service.Configuration.PluginEnabled ? UIStrings.Enabled : UIStrings.Disabled)}",
+        _ = new EzDtr(() => $"{((SeIconChar)0xE05E).ToIconString()} {(Configuration.C.PluginEnabled ? UIStrings.Enabled : UIStrings.Disabled)}",
                 evt => {
                     if (evt.ClickType is MouseClickType.Left) {
-                        Service.Configuration.PluginEnabled ^= true;
-                        Service.Save();
+                        Configuration.C.PluginEnabled ^= true;
+                        Configuration.Save();
                     }
                     else if (evt.ClickType is MouseClickType.Right)
                         _pluginUi.Toggle();
                 },
-                showCondition: () => Service.Configuration.DtrBarEnabled && Player.Job is ECommons.ExcelServices.Job.FSH
+                showCondition: () => Configuration.C.DtrBarEnabled && Player.Job is ECommons.ExcelServices.Job.FSH
             );
 
-        _ = new EzDtr(() => $"{SeIconChar.Collectible.ToIconString()} {Service.Configuration.HookPresets.SelectedPreset?.PresetName ?? $"{UIStrings.GlobalPreset}"}",
+        _ = new EzDtr(() => $"{SeIconChar.Collectible.ToIconString()} {Configuration.C.HookPresets.SelectedPreset?.PresetName ?? $"{UIStrings.GlobalPreset}"}",
             evt => {
-                if (Service.Configuration.HookPresets.SelectedPreset == null) return;
-                var presets = Service.Configuration.HookPresets.CustomPresets;
-                var index = presets.IndexOf(Service.Configuration.HookPresets.SelectedPreset);
+                if (Configuration.C.HookPresets.SelectedPreset == null) return;
+                var presets = Configuration.C.HookPresets.CustomPresets;
+                var index = presets.IndexOf(Configuration.C.HookPresets.SelectedPreset);
                 var direction = evt.ClickType == MouseClickType.Left ? 1 : -1;
-                Service.Configuration.HookPresets.SelectedPreset = presets[(index + direction + presets.Count) % presets.Count];
-                Service.Save();
+                Configuration.C.HookPresets.SelectedPreset = presets[(index + direction + presets.Count) % presets.Count];
+                Configuration.Save();
             },
-            $"{Name}Presets",
-            () => Service.Configuration.DtrPresetBarEnabled && Player.Job is ECommons.ExcelServices.Job.FSH && Service.Configuration.HookPresets.SelectedPreset != null
+            $"{Svc.Interface.Manifest.Name}Presets",
+            () => Configuration.C.DtrPresetBarEnabled && Player.Job is ECommons.ExcelServices.Job.FSH && Configuration.C.HookPresets.SelectedPreset != null
         );
     }
 }

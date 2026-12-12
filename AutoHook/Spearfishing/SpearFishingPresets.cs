@@ -1,5 +1,5 @@
 using Newtonsoft.Json;
-using AutoHook.Conditions;
+using System.ComponentModel;
 using System.Runtime.Serialization;
 
 namespace AutoHook.Spearfishing;
@@ -7,29 +7,59 @@ namespace AutoHook.Spearfishing;
 public class SpearFishingPresets : BasePreset {
     public bool AutoGigEnabled = false;
     public bool AutoGigHideOverlay = false;
-
     public bool AutoGigDrawFishHitbox = true;
-
     public bool AutoGigDrawGigHitbox = true;
 
+    public AutoCollect Collect = new(true);
     public AutoThaliaksFavor ThaliaksFavor = new(true);
     public AutoCordial Cordial = new(true);
     public AutoBaitedBreath BaitedBreath = new(true);
     public AutoElectricCurrent ElectricCurrent = new(true);
     public AutoVitalSight VitalSight = new(true);
 
-    public bool CatchAll = false;
+    public bool CatchAll = false; // deprecated — migrated via OnDeserialized
     public ConditionSet? CatchAllConditionSet { get; set; }
     public AutoNaturesBounty CatchAllNaturesBountyAction = new(true);
     public AutoVeteranTrade CatchAllVeteranTradeAction = new(true);
     public AutoNaturesBounty NatureBountyBeforeFishAction = new(true);
 
+    [DefaultValue(25)]
+    public int GlobalHitboxSize = 25;
+
     public List<AutoGigConfig> Presets = [];
 
+    [JsonIgnore]
+    public bool IsCatchAllActive => AutoGigEnabled && SelectedPreset == null;
+
+    [JsonIgnore]
+    public int ActiveHitboxSize => SelectedPreset?.HitboxSize ?? GlobalHitboxSize;
+
     [OnDeserialized]
-    private void OnDeserialized(StreamingContext _) => PrepareActions();
+    private void OnDeserialized(StreamingContext _) {
+        if (CatchAll) {
+            SelectedGuid = "";
+            AutoGigEnabled = true;
+        }
+        PrepareActions();
+    }
+
+    public void SetDisabled() {
+        AutoGigEnabled = false;
+        Configuration.Save();
+    }
+
+    public void SetCatchAll() {
+        AutoGigEnabled = true;
+        SelectedPreset = null;
+    }
+
+    public void SetActivePreset(AutoGigConfig preset) {
+        AutoGigEnabled = true;
+        SelectedPreset = preset;
+    }
 
     public void PrepareActions() {
+        Collect.IsSpearFishing = true;
         ThaliaksFavor.IsSpearFishing = true;
         Cordial.IsSpearFishing = true;
         BaitedBreath.IsSpearFishing = true;
@@ -74,8 +104,9 @@ public class SpearFishingPresets : BasePreset {
         var newPreset = new AutoGigConfig(presetName);
         Presets.Add(newPreset);
         InvalidatePresetListCache();
+        AutoGigEnabled = true;
         SelectedGuid = newPreset.UniqueId.ToString();
-        Service.Save();
+        Configuration.Save();
     }
 
     public override void AddNewPreset(BasePresetConfig preset) {
@@ -85,8 +116,9 @@ public class SpearFishingPresets : BasePreset {
         copy.RegenerateNestedUniqueIds();
         Presets.Add(copy);
         InvalidatePresetListCache();
+        AutoGigEnabled = true;
         SelectedGuid = copy.UniqueId.ToString();
-        Service.Save();
+        Configuration.Save();
     }
 
     public override void RemovePreset(Guid value) {
@@ -96,7 +128,7 @@ public class SpearFishingPresets : BasePreset {
 
         Presets.Remove(preset);
         InvalidatePresetListCache();
-        Service.Save();
+        Configuration.Save();
     }
 
     public override void SwapIndex(int itemIndex, int targetIndex) {
@@ -108,6 +140,6 @@ public class SpearFishingPresets : BasePreset {
         RemovePreset(moved.UniqueId);
         Presets.Insert(targetIndex, moved);
         InvalidatePresetListCache();
-        Service.Save();
+        Configuration.Save();
     }
 }

@@ -1,10 +1,8 @@
 using Lumina.Excel.Sheets;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class StatusActiveCD : IConditionDefinition {
-    public string Id => nameof(StatusActiveCD);
     public string Name => "Status";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.All;
 
@@ -21,6 +19,9 @@ public sealed class StatusActiveCD : IConditionDefinition {
         }
     }
 
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetStatusIds(parameters).Count == 0 ? "select a status" : null;
+
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var args = GetParams(parameters);
         if (args.Ids.Count == 0) return args.Invert;
@@ -36,12 +37,12 @@ public sealed class StatusActiveCD : IConditionDefinition {
             .Select(f => f.GetValue(null))
             .OfType<uint>()
             .Where(id => id != 0)
-            .Select(id => (Id: id, Name: Sheets.GetRow<Status>(id).Name.ToString()))
+            .Select(id => (Id: id, Name: Status.GetRow(id).Name.ToString()))
             .Where(x => !string.IsNullOrEmpty(x.Name))
             .OrderBy(x => x.Name)
             .ToList();
 
-        var selectedLabel = currentId != 0 ? $"{currentId}: {Sheets.GetRow<Status>(currentId).Name}" : "Select status";
+        var selectedLabel = currentId != 0 ? $"{currentId}: {Status.GetRow(currentId).Name}" : "Select status";
 
         DrawUtil.DrawComboSelector(
             statuses,
@@ -54,7 +55,9 @@ public sealed class StatusActiveCD : IConditionDefinition {
     }
 
     public string DescribeParameters(IReadOnlyDictionary<string, object> parameters)
-        => ConditionParameterFormat.FormatStatusNames(GetStatusIds(parameters));
+        => $"{ConditionParameterFormat.FormatStatusNames(GetStatusIds(parameters))} active";
+
+    public bool DescribeOmitsName => true;
 
     private static StatusActiveParams GetParams(IReadOnlyDictionary<string, object> p) {
         var ids = GetStatusIds(p);

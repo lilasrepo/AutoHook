@@ -1,4 +1,4 @@
-using AutoHook.Enums;
+using AutoHook.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
@@ -24,12 +24,12 @@ public class TabDebug : BaseTab {
     public override void Draw() {
         try {
             if (ImGui.CollapsingHeader("WorldState", ImGuiTreeNodeFlags.DefaultOpen))
-                DrawWorldState(Service.WorldState);
+                DrawWorldState(WorldState.Get());
             if (ImGui.CollapsingHeader("Tools"))
                 DrawTools();
         }
         catch (Exception e) {
-            Svc.Log.Error(e, "[TabDebug] Draw failed.");
+            IPluginLog.Get().Error(e, "[TabDebug] Draw failed.");
         }
     }
 
@@ -58,10 +58,11 @@ public class TabDebug : BaseTab {
                         ("Time", ws.CurrentTime.ToString("O")),
                         ("Eorzea", ws.EorzeaTime.ToString("HH:mm:ss")),
                         ("GP", $"{ws.Player.CurrentGp} / {ws.Player.MaxGp}"),
-                        ("Territory", ws.TerritoryId == 0 ? "-" : Sheets.GetRow<TerritoryType>(ws.TerritoryId).PlaceName.Value.Name.ToString()),
-                        ("Weather (prev)", ws.PreviousWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(ws.PreviousWeatherId).Name.ToString()),
-                        ("Weather (current)", ws.CurrentWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(ws.CurrentWeatherId).Name.ToString()),
-                        ("Weather (next)", ws.NextWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(ws.NextWeatherId).Name.ToString()),
+                        ("Territory", ws.TerritoryId == 0 ? "-" : TerritoryType.GetRow(ws.TerritoryId).PlaceName.Value.Name.ToString()),
+                        ("Weather (prev)", ws.PreviousWeatherId == 0 ? "-" : Weather.GetRow(ws.PreviousWeatherId).Name.ToString()),
+                        ("Weather (current, calculated)", ws.CurrentWeatherId == 0 ? "-" : Weather.GetRow(ws.CurrentWeatherId).Name.ToString()),
+                        ("Weather (current, game)", FormatGameWeather(ws)),
+                        ("Weather (next)", ws.NextWeatherId == 0 ? "-" : Weather.GetRow(ws.NextWeatherId).Name.ToString()),
                         ("Block casting", ws.Player.BlockCasting.ToString()),
                         ("Fishing state", ws.Fishing.FishingState.ToString()),
                         ("Prev fishing state", ws.Fishing.PreviousFishingState.ToString()),
@@ -74,16 +75,20 @@ public class TabDebug : BaseTab {
                 using (ImRaii.PushIndent()) {
                     var f = ws.Fishing;
                     DrawKvTable("ws_fishing", [
-                        ("Bait", f.BaitInfo.BaitId == 0 ? "-" : Sheets.GetRow<Item>(f.BaitInfo.BaitId).Name.ToString()),
-                        ("Swimbait", f.BaitInfo.SelectedSwimbaitId is { } sb ? Sheets.GetRow<Item>(sb).Name.ToString() : "-"),
-                        ("Mooch", f.BaitInfo.MoochId != 0 ? Sheets.GetRow<Item>(f.BaitInfo.MoochId).Name.ToString() : "-"),
+                        ("Bait", f.BaitInfo.BaitId == 0 ? "-" : Item.GetRow(f.BaitInfo.BaitId).Name.ToString()),
+                        ("Swimbait", f.BaitInfo.SelectedSwimbaitId is { } sb ? Item.GetRow(sb).Name.ToString() : "-"),
+                        ("Mooch", f.BaitInfo.MoochId != 0 ? Item.GetRow(f.BaitInfo.MoochId).Name.ToString() : "-"),
                         ("Mooching", f.BaitInfo.IsMooching.ToString()),
+                        ("Session time", ws.FishingSessionStartedAt is { } started ? FormatSessionElapsed(ws.CurrentTime - started) : "-"),
                         ("Bite time", $"{f.BiteInfo.BiteTimeSeconds:F2}s"),
                         ("Tug", f.BiteInfo.TugType.ToString()),
                         ("Chum", ws.Fishing.ChumActive.ToString()),
+                        ("Surface slap", f.SlappedFishId == 0 ? "-" : $"{Item.GetRow(f.SlappedFishId).Name} ({f.SlappedFishId})"),
                         ("Lure success", ws.Fishing.LureSuccess.ToString()),
                         ("Collectable window", ws.Fishing.CollectableWindowOpen.ToString()),
                     ]);
+
+                    ImGui.Text($"current route: {IKDRoute.CurrentIndigo.RowId} {IKDRoute.CurrentRuby.RowId}");
 
                     var snap = f.CastSnapshot;
                     if (snap.Active) {
@@ -92,22 +97,22 @@ public class TabDebug : BaseTab {
                         DrawKvTable("ws_cast_snap", [
                             ("Intuition", snap.IntuitionStatus.ToString()),
                             ("Weather (prev / cur / next)",
-                                $"{(snap.PreviousWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(snap.PreviousWeatherId).Name.ToString())} / {(snap.CurrentWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(snap.CurrentWeatherId).Name.ToString())} / {(snap.NextWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(snap.NextWeatherId).Name.ToString())}"),
-                            ("Modified weather", snap.CurrentModifiedWeatherId == 0 ? "-" : Sheets.GetRow<Weather>(snap.CurrentModifiedWeatherId).Name.ToString()),
+                                $"{(snap.PreviousWeatherId == 0 ? "-" : Weather.GetRow(snap.PreviousWeatherId).Name.ToString())} / {(snap.CurrentWeatherId == 0 ? "-" : Weather.GetRow(snap.CurrentWeatherId).Name.ToString())} / {(snap.NextWeatherId == 0 ? "-" : Weather.GetRow(snap.NextWeatherId).Name.ToString())}"),
+                            ("Modified weather", snap.CurrentModifiedWeatherId == 0 ? "-" : Weather.GetRow(snap.CurrentModifiedWeatherId).Name.ToString()),
                             ("Eorzea", snap.EorzeaTime.ToString("HH:mm")),
                             ("Spectral", snap.SpectralCurrentStatus.ToString()),
                         ]);
                     }
 
                     if (f.LastUsedAction is { } ua)
-                        DrawKvRow("Last action", $"{Sheets.GetRow<LuminaAction>(ua.ActionId).Name} ({ua.ActionType})");
+                        DrawKvRow("Last action", $"{LuminaAction.GetRow(ua.ActionId).Name} ({ua.ActionType})");
                     if (f.LastLureCastBiteTime is { } lureTime) {
                         var elapsed = f.BiteInfo.BiteTimeSeconds - lureTime;
                         DrawKvRow("Last lure cast", $"{lureTime:F2}s (elapsed {elapsed:F2}s)");
                     }
 
                     if (f.LastCatch is { } lc)
-                        DrawKvRow("Last catch", $"{Sheets.GetRow<Item>(lc.FishId).Name} ×{lc.Amount}");
+                        DrawKvRow("Last catch", $"{Item.GetRow(lc.FishId).Name} ×{lc.Amount}");
 
                     DrawFishCaughtData(f);
                 }
@@ -127,7 +132,7 @@ public class TabDebug : BaseTab {
             if (ImGui.CollapsingHeader("Spearfishing")) {
                 using (ImRaii.PushIndent()) {
                     var sf = ws.Spearfishing;
-                    var spotName = sf.Spot.NotebookId != 0 && Svc.Data.GetExcelSheet<SpearfishingNotebook>().TryGetRow(sf.Spot.NotebookId, out var notebook) ? notebook.PlaceName.Value.Name.ToString() : "-";
+                    var spotName = sf.Spot.NotebookId != 0 && SpearfishingNotebook.TryGetRow(sf.Spot.NotebookId, out var notebook) ? notebook.PlaceName.Value.Name.ToString() : "-";
                     DrawKvTable("ws_spearfishing", [
                         ("Window open", sf.WindowOpen.ToString()),
                         ("Session active", sf.SessionActive.ToString()),
@@ -138,7 +143,7 @@ public class TabDebug : BaseTab {
                         ("Lane 1", FormatFishInfo(sf.Lane1)),
                         ("Lane 2", FormatFishInfo(sf.Lane2)),
                         ("Fish on screen", sf.FishOnScreenCount.ToString()),
-                        ("Last catch", sf.LastCatchFishId == 0 ? "-" : $"{Sheets.GetRow<Item>(sf.LastCatchFishId).Name} ×{sf.LastCatchAmount}"),
+                        ("Last catch", sf.LastCatchFishId == 0 ? "-" : $"{Item.GetRow(sf.LastCatchFishId).Name} ×{sf.LastCatchAmount}"),
                     ]);
 
                     if (sf.FishCaughtCounts.Count > 0) {
@@ -154,7 +159,7 @@ public class TabDebug : BaseTab {
                             foreach (var (fishId, count) in sf.FishCaughtCounts.OrderByDescending(p => p.Value)) {
                                 ImGui.TableNextRow();
                                 ImGui.TableNextColumn();
-                                ImGui.Text(Svc.Data.GetExcelSheet<Item>().GetRow(fishId).Name.ToString());
+                                ImGui.Text(Item.GetRow(fishId).Name.ToString());
                                 ImGui.TableNextColumn();
                                 ImGui.Text(count.ToString());
                             }
@@ -171,12 +176,14 @@ public class TabDebug : BaseTab {
                         ("Route / zone", $"{of.CurrentRoute} / {of.CurrentZone}"),
                         ("Time in zone", $"{of.TimeLeftInZone:F1}s"),
                         ("Zone time max", $"{of.ZoneTimeMax:F1}s"),
-                        ("Auto ocean", Service.Configuration.AutoOceanFish.ToString()),
+                        ("Auto ocean", Configuration.C.AutoOceanFish.ToString()),
                         ("Mission 1", $"{of.Mission1.Type} ({of.Mission1.Progress})"),
                         ("Mission 2", $"{of.Mission2.Type} ({of.Mission2.Progress})"),
                         ("Mission 3", $"{of.Mission3.Type} ({of.Mission3.Progress})"),
                         ("Fish data", (of.FishData?.Count ?? 0).ToString()),
                     ]);
+                    if (Svc.Automation.CurrentTask is AutoOceanFish oceanTask)
+                        DrawKvRow("Automation", $"zone {oceanTask.ZoneIndex + 1}, {oceanTask.Status}");
                     if (ws.SpectralHistory.Count > 0)
                         DrawSpectralHistory(ws);
                 }
@@ -218,7 +225,7 @@ public class TabDebug : BaseTab {
                                 ImGui.TableNextColumn();
                                 ImGui.Text(id.ToString());
                                 ImGui.TableNextColumn();
-                                ImGui.Text(Sheets.GetRow<StatusSheet>(id).Name.ToString());
+                                ImGui.Text(StatusSheet.GetRow(id).Name.ToString());
                                 ImGui.TableNextColumn();
                                 ImGui.Text($"{time:F1}s");
                                 ImGui.TableNextColumn();
@@ -259,11 +266,26 @@ public class TabDebug : BaseTab {
     }
 
     private static string FormatFishInfo(AddonSpearFishing.FishInfo fish)
-        => !fish.Available
-            ? "—"
-            : $"Size={fish.Size}, Speed={fish.Speed}, Dir={(fish.InverseDirection ? "L←R" : "L→R")}{(fish.GuaranteedLarge ? ", Large*" : "")}";
+        => !fish.Available ? "—" : $"Size={fish.Size}, Speed={fish.Speed}, Dir={(fish.InverseDirection ? "L←R" : "L→R")}{(fish.GuaranteedLarge ? ", Large*" : "")}";
 
-    private static void DrawFishCaughtData(FishingInfo f) {
+    private static string FormatGameWeather(WorldState ws) {
+        if (ws.CurrentModifiedWeatherId == 0)
+            return "-";
+
+        var game = Weather.GetRow(ws.CurrentModifiedWeatherId).Name.ToString();
+        var differs = ws.CurrentWeatherId != 0 && Weather.GetRow(ws.CurrentWeatherId).Name.ToString() != game;
+        return differs ? $"{game} (differs from calculated)" : game;
+    }
+
+    private static string FormatSessionElapsed(TimeSpan elapsed) {
+        var totalSeconds = Math.Max(0, (int)elapsed.TotalSeconds);
+        var hours = totalSeconds / 3600;
+        var minutes = totalSeconds % 3600 / 60;
+        var seconds = totalSeconds % 60;
+        return hours > 0 ? $"{hours}h {minutes}m {seconds}s" : $"{minutes}m {seconds}s";
+    }
+
+    private static void DrawFishCaughtData(RodState f) {
         if (f.FishCaughtCounts.Count > 0) {
             ImGui.Spacing();
             ImGui.Text("Preset fish counters");
@@ -277,7 +299,7 @@ public class TabDebug : BaseTab {
                 foreach (var (fishId, count) in f.FishCaughtCounts.OrderByDescending(p => p.Value)) {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.Text(Sheets.GetRow<Item>(fishId).Name.ToString());
+                    ImGui.Text(Item.GetRow(fishId).Name.ToString());
                     ImGui.TableNextColumn();
                     ImGui.Text(count.ToString());
                 }
@@ -301,7 +323,7 @@ public class TabDebug : BaseTab {
         foreach (var c in f.SessionCatches) {
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            ImGui.Text(Sheets.GetRow<Item>(c.FishId).Name.ToString());
+            ImGui.Text(Item.GetRow(c.FishId).Name.ToString());
             ImGui.TableNextColumn();
             ImGui.Text(c.Amount.ToString());
             ImGui.TableNextColumn();
@@ -324,7 +346,7 @@ public class TabDebug : BaseTab {
         foreach (var (id, count) in rows) {
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            ImGui.Text(Sheets.GetRow<Item>(ItemUtil.GetBaseId(id).ItemId).Name.ToString());
+            ImGui.Text(Item.GetRow(ItemUtil.GetBaseId(id).ItemId).Name.ToString());
             ImGui.TableNextColumn();
             ImGui.Text(count.ToString());
         }
@@ -389,10 +411,10 @@ public class TabDebug : BaseTab {
                 bool onCd;
                 bool avail;
                 try {
-                    status = PlayerRes.ActionStatus(id, type);
-                    cd = PlayerRes.GetCooldown(id, type);
-                    group = PlayerRes.GetRecastGroups(id, type);
-                    onCd = PlayerRes.ActionOnCoolDown(id, type);
+                    status = ws.Player.GetActionStatus(type, id);
+                    cd = ws.GetCooldownRemaining(id, type);
+                    group = ws.Player.GetRecastGroup(type, id);
+                    onCd = ws.ActionOnCooldown(id, type);
                     avail = ws.ActionAvailable(id, type);
                 }
                 catch (Exception e) {
@@ -404,14 +426,14 @@ public class TabDebug : BaseTab {
                     continue;
                 }
 
-                var name = Sheets.GetRow<LuminaAction>(id).Name.ToString();
+                var name = LuminaAction.GetRow(id).Name.ToString();
                 var label = string.IsNullOrEmpty(name) ? field : $"{name}";
 
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 ImGui.Text(label);
                 ImGui.TableNextColumn();
-                ImGui.Text(Sheets.GetRow<LuminaAction>(id).Name.ToString());
+                ImGui.Text(LuminaAction.GetRow(id).Name.ToString());
                 ImGui.TableNextColumn();
                 ImGui.Text(type.ToString());
                 ImGui.TableNextColumn();
@@ -469,22 +491,30 @@ public class TabDebug : BaseTab {
     };
 
     private static void DrawAutomationTask() {
-        // porting-note(api13): upstream's automation tasks (AutoOceanFish, AetherialReduction) are
-        // unreachable here. They derive from croizat.clib's TaskSystem and are driven through
-        // Svc.Automation, which comes from ECommons 3.2.x - and BOTH packages publish only
-        // lib/net10.0-windows7.0 (downloaded from nuget.org and inspected, not assumed). A net9
-        // project cannot reference a net10 assembly, so there is no version of this feature that
-        // builds on api13. The settings and per-preset options stay in the config so the data
-        // survives a round-trip, they just never start a task.
-        // TODO(api13): restore when the TC runtime moves to net10.
-        ImGui.TextDisabled("Automation tasks unavailable on this build (net10-only dependency).");
+        ImGui.Text("Aetherial reduction");
+        using (ImRaii.PushIndent()) {
+            var automation = Svc.Automation;
+            DrawKvTable("ws_auto", [
+                ("Running", automation.Running.ToString()),
+                ("Name", automation.Name ?? ""),
+                ("Status", automation.Status ?? ""),
+            ]);
+            using (ImRaii.Disabled(!automation.Running)) {
+                if (ImGui.Button("Stop current task"))
+                    automation.Stop();
+            }
+            if (Svc.Automation.CurrentTask is AetherialReduction reductionTask) {
+                ImGui.Spacing();
+                reductionTask.DrawDebug();
+            }
+        }
     }
 
     private static void DrawNotificationMaster() {
         ImGui.Text("NotificationMaster");
         using (ImRaii.PushIndent()) {
-            var hasPlugin = Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == "NotificationMaster" && p.IsLoaded);
-            var ipcReady = Service.NotificationMaster.IsIPCReady();
+            var hasPlugin = Svc.Interface.IsPluginLoaded("NotificationMaster");
+            var ipcReady = NotificationMasterService.Get().Api.IsIPCReady();
             DrawKvTable("ws_nm", [
                 ("Plugin loaded", hasPlugin.ToString()),
                 ("IPC ready", ipcReady.ToString()),
@@ -498,16 +528,16 @@ public class TabDebug : BaseTab {
             ImGui.InputText("Toast text", ref _nmToastText, 260);
 
             if (ImGui.Button("IsIPCReady"))
-                SetNmResult(Service.NotificationMaster.IsIPCReady());
+                SetNmResult(NotificationMasterService.Get().Api.IsIPCReady());
             ImGui.SameLine();
             if (ImGui.Button("Tray notification"))
-                SetNmResult(Service.NotificationMaster.DisplayTrayNotification(_nmToastTitle, _nmToastText));
+                SetNmResult(NotificationMasterService.Get().Api.DisplayTrayNotification(_nmToastTitle, _nmToastText));
             ImGui.SameLine();
             if (ImGui.Button("Flash taskbar"))
-                SetNmResult(Service.NotificationMaster.FlashTaskbarIcon());
+                SetNmResult(NotificationMasterService.Get().Api.FlashTaskbarIcon());
             ImGui.SameLine();
             if (ImGui.Button("Bring foreground"))
-                SetNmResult(Service.NotificationMaster.TryBringGameForeground());
+                SetNmResult(NotificationMasterService.Get().Api.TryBringGameForeground());
 
             ImGui.Spacing();
             DrawUtil.Checkbox("Enabled", ref _nmTestConfig.Enabled);
@@ -518,7 +548,7 @@ public class TabDebug : BaseTab {
             DrawUtil.Checkbox("Bring foreground", ref _nmTestConfig.BringGameForeground);
             DrawUtil.Checkbox("Beep on success", ref _nmTestConfig.BeepOnSuccess);
             if (ImGui.Button("Notify()"))
-                SetNmResult(Service.NotificationMaster.TryNotify(_nmTestConfig, _nmToastText));
+                SetNmResult(NotificationMasterService.Get().Api.TryNotify(_nmTestConfig, _nmToastText));
 
             if (!string.IsNullOrEmpty(_nmLastResult))
                 ImGui.TextWrapped($"Last result: {_nmLastResult}");

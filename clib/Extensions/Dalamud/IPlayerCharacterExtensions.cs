@@ -24,6 +24,11 @@ public static unsafe class IPlayerCharacterExtensions {
         // not broken). TODO(api13): revisit once a rescan finds the CS 6966 equivalent.
         public bool IsAirDismountable => false;
 
+        // gap-fill(api13): CanInteract copied from Jaksuhn/clib 580b450 (TaskBase.InteractUntil/OpenShop use it).
+        // mirrors EventFramework.InteractWithObject
+        public bool CanInteract
+            => get_Available(pc) && pc!.Character->Mount.MountId == 0 && ActionManager.Instance()->AnimationLock <= 0 && !get_IsJumping(pc) && !ICondition.Get().IsUnavailable();
+
         public bool IsBusy
             => ICondition.Get().IsUnavailable() ||
             !get_Interactable(pc) ||

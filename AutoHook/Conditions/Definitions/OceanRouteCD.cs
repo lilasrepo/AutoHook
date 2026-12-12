@@ -1,12 +1,13 @@
 using Lumina.Excel.Sheets;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class OceanRouteCD : IConditionDefinition {
-    public string Id => nameof(OceanRouteCD);
     public string Name => "Ocean route";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.Hook | ConditionScopeFlags.FishIgnore | ConditionScopeFlags.AutoCast;
+
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetIds(parameters).Count == 0 ? "select a route" : null;
 
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var ids = GetIds(parameters);
@@ -21,18 +22,13 @@ public sealed class OceanRouteCD : IConditionDefinition {
         var currentId = ids.Count > 0 ? ids[0] : 0;
 
         var unique = new Dictionary<string, uint>();
-        foreach (var row in Svc.Data.GetExcelSheet<IKDRoute>()) {
-            if (row.RowId == 0) continue;
-            var name = row.Name.ToString();
-            if (string.IsNullOrEmpty(name)) continue;
-            if (!unique.ContainsKey(name))
-                unique[name] = row.RowId;
+        foreach (var row in IKDRoute.Where(r => r.RowId != 0 && !r.Name.IsEmpty)) {
+            if (!unique.ContainsKey(row.Name.ToString()))
+                unique[row.Name.ToString()] = row.RowId;
         }
 
         var routes = unique.OrderBy(k => k.Key).Select(k => (Id: k.Value, Name: k.Key)).ToList();
-        var label = currentId != 0 && Svc.Data.GetExcelSheet<IKDRoute>().TryGetRow(currentId, out var currentRow)
-            ? $"{currentRow.RowId}: {currentRow.Name}"
-            : "Select route";
+        var label = currentId != 0 && IKDRoute.TryGetRow(currentId, out var currentRow) ? $"{currentRow.RowId}: {currentRow.Name}" : "Select route";
 
         DrawUtil.DrawComboSelector(routes, r => $"{r.Id}: {r.Name}", label, r => { condition.Params["ids"] = new List<object> { (long)r.Id }; });
     }
@@ -42,8 +38,6 @@ public sealed class OceanRouteCD : IConditionDefinition {
         if (ids.Count == 0)
             return "any route";
         var id = ids[0];
-        return Svc.Data.GetExcelSheet<IKDRoute>().TryGetRow(id, out var row)
-            ? $"{row.RowId}: {row.Name}"
-            : $"route {id}";
+        return IKDRoute.TryGetRow(id, out var row) ? $"{row.RowId}: {row.Name}" : $"route {id}";
     }
 }

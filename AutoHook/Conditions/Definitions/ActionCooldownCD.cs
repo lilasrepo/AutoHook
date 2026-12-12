@@ -5,7 +5,6 @@ using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 using LuminaAction = Lumina.Excel.Sheets.Action;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
@@ -13,7 +12,6 @@ public sealed class ActionCooldownCD : IConditionDefinition {
     public const string CheckAvailability = "avail";
     public const string CheckCooldown = "cd";
 
-    public string Id => nameof(ActionCooldownCD);
     public string Name => "Action";
     public ConditionScopeFlags AllowedScopes
         => ConditionScopeFlags.Hook | ConditionScopeFlags.AutoCast | ConditionScopeFlags.Spearfishing;
@@ -47,6 +45,9 @@ public sealed class ActionCooldownCD : IConditionDefinition {
             return dict;
         }
     }
+
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetParams(parameters) is { Id: 0 } args ? args.Type == 1 ? "select an item" : "select an action" : null;
 
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var args = GetParams(parameters);
@@ -92,7 +93,7 @@ public sealed class ActionCooldownCD : IConditionDefinition {
                 .Where(id => id != 0)
                 .Select(id => {
                     var (baseId, itemKind) = ItemUtil.GetBaseId(id);
-                    var name = Sheets.GetRow<Item>(baseId).Name.ToString();
+                    var name = Item.GetRow(baseId).Name.ToString();
                     var hq = itemKind is ItemKind.Hq ? $" {SeIconChar.HighQuality.ToIconString()}" : string.Empty;
                     return (Id: id, Name: $"{id}: {name}{hq}");
                 })
@@ -115,7 +116,7 @@ public sealed class ActionCooldownCD : IConditionDefinition {
                 .Select(f => f.GetValue(null))
                 .OfType<uint>()
                 .Where(id => id != 0)
-                .Select(id => (Id: id, Name: $"{id}: {Sheets.GetRow<LuminaAction>(id).Name}"))
+                .Select(id => (Id: id, Name: $"{id}: {LuminaAction.GetRow(id).Name}"))
                 .Where(x => !string.IsNullOrEmpty(x.Name))
                 .OrderBy(x => x.Name)
                 .ToList();
@@ -190,8 +191,8 @@ public sealed class ActionCooldownCD : IConditionDefinition {
     private static string GetIdLabel(int type, uint id) => type switch {
         1 when id is 0 => "Select item",
         _ when id is 0 => "Select action",
-        1 => $"{id}: {Sheets.GetRow<Item>(ItemUtil.GetBaseId(id).ItemId).Name}",
-        _ => $"{id}: {Sheets.GetRow<LuminaAction>(id).Name}",
+        1 => $"{id}: {Item.GetRow(ItemUtil.GetBaseId(id).ItemId).Name}",
+        _ => $"{id}: {LuminaAction.GetRow(id).Name}",
     };
 
     private static ActionType GetActionType(int type, uint id) {
@@ -211,10 +212,16 @@ public sealed class ActionCooldownCD : IConditionDefinition {
 
     public string DescribeParameters(IReadOnlyDictionary<string, object> parameters) {
         var args = GetParams(parameters);
-        var action = args.Id == 0 ? "action" : Sheets.GetRow<LuminaAction>(args.Id).Name.ToString();
+        var name = args.Id == 0
+            ? args.Type == 1 ? "item" : "action"
+            : args.Type == 1
+                ? Item.GetRow(ItemUtil.GetBaseId(args.Id).ItemId).Name.ToString()
+                : LuminaAction.GetRow(args.Id).Name.ToString();
         if (args.IsAvailability)
-            return $"{action} available";
+            return $"{name} available";
 
-        return $"{action} {ConditionParameterFormat.FormatIntCompare(parameters, valueKey: "sec", defaultValue: 0, defaultOp: "=")}s remaining";
+        return $"{name} Cooldown {ConditionParameterFormat.FormatIntCompare(parameters, valueKey: "sec", defaultValue: 0, defaultOp: "=")}s";
     }
+
+    public bool DescribeOmitsName => true;
 }

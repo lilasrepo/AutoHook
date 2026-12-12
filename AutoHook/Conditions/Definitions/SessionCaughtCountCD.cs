@@ -1,5 +1,4 @@
 using Dalamud.Bindings.ImGui;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
@@ -7,6 +6,9 @@ public sealed class SessionCaughtCountCD : IConditionDefinition, ISimpleConditio
     public string Id => "FishCaughtCountCD"; // either migrate this or don't change it
     public string Name => "Session caught count";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.FishIgnore | ConditionScopeFlags.Hook;
+
+    public string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetUInt(parameters, "id", 0) == 0 ? "select a fish" : null;
 
     public bool Evaluate(WorldState world, IReadOnlyDictionary<string, object> parameters) {
         var fishId = GetUInt(parameters, "id", 0);
@@ -20,12 +22,12 @@ public sealed class SessionCaughtCountCD : IConditionDefinition, ISimpleConditio
 
     public void DrawParams(Condition condition) {
         var fishId = GetInt(condition.Params, "id", 0);
-        var currentFish = GameRes.Fishes.FirstOrDefault(f => f.Id == fishId);
+        var currentFish = FishBaitCatalog.Get().Fishes.FirstOrDefault(f => f.Id == fishId);
         var selectedName = currentFish is { Id: > 0 }
             ? $"[#{currentFish.Id}] {currentFish.Name}"
             : "-";
 
-        DrawUtil.DrawComboSelector(GameRes.Fishes, fish => $"[#{fish.Id}] {fish.Name}", selectedName, fish => condition.Params["id"] = (long)fish.Id);
+        DrawUtil.DrawComboSelector(FishBaitCatalog.Get().Fishes, fish => $"[#{fish.Id}] {fish.Name}", selectedName, fish => condition.Params["id"] = (long)fish.Id);
 
         ImGui.SameLine();
         DrawIntCompareParams(condition, "##session_caught_op", "Count", defaultValue: 1, clamp: v => Math.Max(1, v), valueWidth: 60);

@@ -1,0 +1,35 @@
+using System.ComponentModel;
+
+namespace AutoHook.Presets.AutoCasts;
+
+public sealed class AutoThaliaksFavor : BaseActionCast {
+    [DefaultValue(3)]
+    public int ThaliaksFavorStacks = 3;
+    [DefaultValue(150)]
+    public int ThaliaksFavorRecover = 150;
+
+    public AutoThaliaksFavor(bool isSpearfishing = false) : base(IDs.Actions.ThaliaksFavor, priority: 16) {
+        IsSpearFishing = isSpearfishing;
+    }
+
+    public override string GetName() => UIStrings.Thaliaks_Favor;
+
+    public override string GetHelpText() => UIStrings.TabAutoCasts_DrawThaliaksFavor_HelpText;
+
+    public override bool RestoresGp => true;
+
+    public override bool CastCondition(WorldState ws) {
+        if (!EvaluateConditionSet(ws))
+            return false;
+
+        var hasStacks = ws.Player.GetStatusStacks(IDs.Status.AnglersArt) >= ThaliaksFavorStacks;
+        var notOvercaped = ws.Player.CurrentGp + ThaliaksFavorRecover < ws.Player.MaxGp;
+
+        return hasStacks && notOvercaped;
+    }
+
+    protected override void DrawOptions() {
+        DrawUtil.EditNumberField(UIStrings.TabAutoCasts_DrawExtraOptionsThaliaksFavor_, ref ThaliaksFavorStacks, 3, 10);
+        DrawAutoCastConditions();
+    }
+}

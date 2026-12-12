@@ -1,12 +1,10 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Lumina.Excel.Sheets;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class WeatherCD : SnapshottableConditionDefinition {
-    public override string Id => nameof(WeatherCD);
     public override string Name => "Weather";
     public override ConditionScopeFlags AllowedScopes
         => ConditionScopeFlags.Hook | ConditionScopeFlags.FishIgnore | ConditionScopeFlags.AutoCast | ConditionScopeFlags.Spearfishing;
@@ -68,10 +66,10 @@ public sealed class WeatherCD : SnapshottableConditionDefinition {
         if (targetWeatherId == 0)
             return false;
 
-        if (!Sheets.TryGetRow<Weather>(targetWeatherId, out var current))
+        if (!Weather.TryGetRow(targetWeatherId, out var current))
             return false;
         var currentName = current.Name.ToString();
-        return !string.IsNullOrEmpty(currentName) && ids.Any(id => Sheets.TryGetRow<Weather>(id, out var row) && row.Name.ToString() == currentName);
+        return !string.IsNullOrEmpty(currentName) && ids.Any(id => Weather.TryGetRow(id, out var row) && row.Name.ToString() == currentName);
     }
 
     public override void DrawParams(Condition condition) {
@@ -100,18 +98,17 @@ public sealed class WeatherCD : SnapshottableConditionDefinition {
 
         ImGui.SameLine();
 
-        var unique = Svc.Data.GetExcelSheet<Weather>().Select(row => (Name: row.Name.ToString(), Id: (byte)row.RowId)).Where(x => !string.IsNullOrEmpty(x.Name)).DistinctBy(x => x.Name).ToDictionary(x => x.Name, x => x.Id);
+        var unique = Weather.Select(row => (Name: row.Name.ToString(), Id: (byte)row.RowId)).Where(x => !string.IsNullOrEmpty(x.Name)).DistinctBy(x => x.Name).ToDictionary(x => x.Name, x => x.Id);
         var weathers = unique.OrderBy(k => k.Key).Select(k => (Id: k.Value, Name: k.Key)).ToList();
-        var label = currentId != 0 && Sheets.TryGetRow<Weather>(currentId, out var currentRow) ? currentRow.Name.ToString() : "Any weather";
-        DrawUtil.DrawComboSelector(
-            weathers,
-            w => w.Name,
-            label,
-            w => {
-                condition.Params["ids"] = new List<object> { (long)w.Id };
-            });
+        var label = currentId != 0 && Weather.TryGetRow(currentId, out var currentRow) ? currentRow.Name.ToString() : "Any weather";
+        DrawUtil.DrawComboSelector(weathers, w => w.Name, label, w => { condition.Params["ids"] = new List<object> { (long)w.Id }; });
     }
 
-    public string DescribeParameters(IReadOnlyDictionary<string, object> parameters)
+    public override string DescribeParameters(IReadOnlyDictionary<string, object> parameters)
         => ConditionParameterFormat.FormatWeather(parameters);
+
+    public override bool DescribeOmitsName => true;
+
+    public override string? IncompleteReason(IReadOnlyDictionary<string, object> parameters)
+        => GetWeatherIds(parameters).Count == 0 ? "select a weather" : null;
 }

@@ -1,10 +1,8 @@
 using Dalamud.Bindings.ImGui;
-using static AutoHook.Conditions.IConditionDefinition;
 
 namespace AutoHook.Conditions.Definitions;
 
 public sealed class HookCountCD : IConditionDefinition, ISimpleConditionValue<(bool Enabled, int Limit)> {
-    public string Id => nameof(HookCountCD);
     public string Name => "Hook count";
     public ConditionScopeFlags AllowedScopes => ConditionScopeFlags.Hook;
 
@@ -14,7 +12,7 @@ public sealed class HookCountCD : IConditionDefinition, ISimpleConditionValue<(b
         if (guid == Guid.Empty)
             return args.Invert;
 
-        var count = FishingManager.FishingHelper.GetFishCount(guid);
+        var count = FishingCounters.GetFishCount(guid);
         return args.Apply(CompareInt(count, args.Value, args.Op));
     }
 
