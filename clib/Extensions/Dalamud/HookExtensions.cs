@@ -21,7 +21,17 @@ public static class HookExtensions {
         public async Task DisposeAsync() {
             if (hook is null) return;
 
-            await IFramework.Get().Run(hook.Dispose);
+            // porting-note(api13): TC has no IAsyncDalamudPlugin, so AutoHook.Dispose blocks on this task
+            // (GetAwaiter().GetResult()). Unload runs on the framework thread -- and on game exit the framework
+            // never ticks again -- so a hook.Dispose queued via Run never executes and the game hangs on close.
+            // Dispose inline when already on the framework thread or the framework is unloading.
+            var framework = IFramework.Get();
+            if (framework.IsInFrameworkUpdateThread || framework.IsFrameworkUnloading) {
+                hook.Dispose();
+                return;
+            }
+
+            await framework.Run(hook.Dispose);
         }
     }
 }
