@@ -26,7 +26,7 @@ namespace AutoHook;
 public class AutoHook : IDalamudPlugin {
     private readonly IDalamudPluginInterface pluginInterface;
 
-    public AutoHook(IDalamudPluginInterface pluginInterface) {
+    public AutoHook(IDalamudPluginInterface pluginInterface) { TcMenu.Init(pluginInterface);
         this.pluginInterface = pluginInterface;
         Load(CancellationToken.None);
     }

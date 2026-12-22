@@ -1,0 +1,16 @@
+{
+  "project": "AutoHook",
+  "hook": {
+    "file": "AutoHook/AutoHook.cs",
+    "after": "public AutoHook(IDalamudPluginInterface pluginInterface) {",
+    "expr": "pluginInterface"
+  },
+  "Punchline": {
+    "en": "Makes fishing less (or more) boring",
+    "zh": "讓釣魚變得比較不無聊（也可能更無聊）"
+  },
+  "Description": {
+    "en": "It hooks the fish for you, can you believe it?",
+    "zh": "自動幫你提鉤，很難相信吧？"
+  }
+}

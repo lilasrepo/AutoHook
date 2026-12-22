@@ -83,25 +83,140 @@ public static class OceanScripShop {
 
     #region Shop window
 
-    // TODO(api13): the scrip-exchange window is driven through FFXIVClientStructs' AgentInclusionShop
-    // (+ AddonInclusionShop.TypedAtkValues), neither of which CS 6966 has. Every window accessor reports
-    // "not open / nothing found", and OceanTripTask skips its scrip steps on TC before opening the
-    // window (TcScripShopUnavailable). The Lumina catalog above (unlock state, prices) still works.
-    public const bool TcScripShopUnavailable = true;
-    public static bool IsOpen => false;
-    public static bool IsReady => false;
-    public static void Close() { }
-    public static List<byte> CategoryOrder(uint itemId) => [];
-    public static byte SelectedCategory => byte.MaxValue;
-    public static void SelectCategory(byte index) { }
-    public static byte SelectedTab => byte.MaxValue;
-    public static int FindTab(uint itemId) => -1;
-    public static void SelectTab(int tab) { }
-    public static int Affordable(uint itemId, int reserve = 0) => 0;
-    public static int ListIndex(uint itemId, out int maxAmount) { maxAmount = 0; return -1; }
-    public static void Buy(int listIndex, int amount) { }
-    public static bool ConfirmOpen => false;
-    public static void Confirm() { }
+    private static unsafe AgentInclusionShop.AgentData* Data {
+        get {
+            var agent = AgentInclusionShop.Instance();
+            return agent == null ? null : agent->Data;
+        }
+    }
+
+    public static unsafe bool IsOpen => Ready(AddonName) != null;
+    public static unsafe bool IsReady => IsOpen && Data != null && Data->InclusionShopId == ShopId && Data->IsShopReady && !Data->NeedsAddonRefresh;
+
+    public static unsafe void Close() {
+        var addon = RaptureAtkUnitManager.Instance()->GetAddonByName(AddonName);
+        if (addon != null)
+            addon->Close(true);
+    }
+
+    // the dropdown entries, the one Lumina says holds the item first
+    public static unsafe List<byte> CategoryOrder(uint itemId) {
+        var data = Data;
+        if (data == null)
+            return [];
+        var hint = Find(itemId)?.CategoryRow ?? 0;
+        var order = Enumerable.Range(0, data->CategoryCount).Select(i => (byte)i).ToList();
+        return [.. order.OrderBy(i => CategoryAt(data, i) is var c && c != null && (c->InclusionShopRowId == hint || c->InclusionShopSeriesId == hint) ? 0 : 1)];
+    }
+
+    public static unsafe byte SelectedCategory => Data == null ? byte.MaxValue : Data->SelectedCategoryIndex;
+
+    public static unsafe void SelectCategory(byte index) {
+        if (Ready(AddonName) is var addon && addon != null)
+            FireCallback(addon, true, 12, index);
+    }
+
+    public static unsafe byte SelectedTab => Data == null ? byte.MaxValue : Data->SelectedSubCategoryTab;
+
+    public static unsafe int FindTab(uint itemId) {
+        var data = Data;
+        if (data == null)
+            return -1;
+        var category = CategoryAt(data, data->SelectedCategoryIndex);
+        if (category == null || category->SubCategories == null)
+            return -1;
+        // tab 0 is "-- select a subcategory --" when it's listed
+        var first = data->VisibleSubCategoryCount > category->SubCategoryCount ? 1 : 0;
+        for (var tab = first; tab < data->VisibleSubCategoryCount; tab++) {
+            var sub = data->SubCategoryIndexMap[tab];
+            if (sub < category->SubCategoryCount && FindItem(&category->SubCategories[sub], itemId) != null)
+                return tab;
+        }
+        return -1;
+    }
+
+    public static unsafe void SelectTab(int tab) {
+        if (Ready(AddonName) is var addon && addon != null)
+            FireCallback(addon, true, 13, tab);
+    }
+
+    // how many the scrips on hand (above the reserve) pay for, from the selected subcategory
+    public static unsafe int Affordable(uint itemId, int reserve = 0) {
+        var data = Data;
+        if (data == null)
+            return 0;
+        var category = CategoryAt(data, data->SelectedCategoryIndex);
+        if (category == null || category->SubCategories == null || data->SelectedSubCategoryIndex >= category->SubCategoryCount)
+            return 0;
+        var item = FindItem(&category->SubCategories[data->SelectedSubCategoryIndex], itemId);
+        if (item == null || item->CostAmount[0] == 0)
+            return 0;
+        return (int)(Math.Max(item->CostOwnedCount[0] - reserve, 0) / item->CostAmount[0]);
+    }
+
+    // position of the item in the window's list, -1 if not listed
+    public static unsafe int ListIndex(uint itemId, out int maxAmount) {
+        maxAmount = 0;
+        var addon = (AddonInclusionShop*)Ready(AddonName);
+        if (addon == null || addon->AtkValuesCount < 300)
+            return -1;
+        var values = addon->TypedAtkValues;
+        var count = Math.Min(AsInt(values->ItemCount), values->Items.Length);
+        for (var i = 0; i < count; i++) {
+            if ((uint)AsInt(values->Items[i].ItemId) != itemId)
+                continue;
+            maxAmount = AsInt(values->Items[i].MaxAmount);
+            return i;
+        }
+        return -1;
+    }
+
+    public static unsafe void Buy(int listIndex, int amount) {
+        if (Ready(AddonName) is var addon && addon != null)
+            FireCallback(addon, true, 14, listIndex, amount);
+    }
+
+    public static unsafe bool ConfirmOpen => Ready(ConfirmAddonName) != null;
+
+    public static unsafe void Confirm() {
+        if (Ready(ConfirmAddonName) is var addon && addon != null)
+            FireCallback(addon, true, 0);
+    }
+
+    private static unsafe AgentInclusionShop.Category* CategoryAt(AgentInclusionShop.AgentData* data, int uiIndex) {
+        if (uiIndex < 0 || uiIndex >= data->CategoryCount)
+            return null;
+        var index = data->CategoryIndexMap[uiIndex];
+        return index < data->Categories.Length ? (AgentInclusionShop.Category*)Unsafe.AsPointer(ref data->Categories[index]) : null;
+    }
+
+    private static unsafe AgentInclusionShop.Item* FindItem(AgentInclusionShop.SubCategory* sub, uint itemId) {
+        for (var i = 0; i < sub->ItemCount && i < sub->Items.Length; i++) {
+            if (sub->Items[i].GiveItemId[0] == itemId)
+                return (AgentInclusionShop.Item*)Unsafe.AsPointer(ref sub->Items[i]);
+        }
+        return null;
+    }
+
+    private static unsafe AtkUnitBase* Ready(string name) {
+        var addon = RaptureAtkUnitManager.Instance()->GetAddonByName(name);
+        return addon != null && addon->IsVisible && addon->IsReady ? addon : null;
+    }
+
+    private static int AsInt(AtkValue value) => value.Type switch {
+        FFXIVClientStructs.FFXIV.Component.GUI.ValueType.UInt => (int)value.UInt,
+        FFXIVClientStructs.FFXIV.Component.GUI.ValueType.Int => value.Int,
+        _ => 0,
+    };
+
+    private static unsafe void FireCallback(AtkUnitBase* addon, bool update, params int[] args) {
+        var values = stackalloc AtkValue[args.Length];
+        for (var i = 0; i < args.Length; i++) {
+            values[i] = default;
+            values[i].SetInt(args[i]);
+        }
+        addon->FireCallback((uint)args.Length, values, update);
+    }
 
     #endregion
 }

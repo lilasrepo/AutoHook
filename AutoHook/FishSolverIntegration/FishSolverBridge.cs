@@ -32,7 +32,7 @@ public sealed class FishSolverBridge {
         int gpMax,
         IReadOnlyDictionary<CordialKind, int>? cordialInventory = null)
         => PlayerProfile.Create(playerLevel, gpMax, configureAssumptions: a => {
-            // porting-note(api13): `[with(x)]` is C# 14 collection-expression arguments, unavailable at
+            // porting-note(api13): `new(x)` is C# 14 collection-expression arguments, unavailable at
             // this LangVersion. CordialInventory is Dictionary<CordialKind,int>, so this is the
             // same copy-construction spelled out.
             a.CordialInventory = cordialInventory == null ? null : new Dictionary<CordialKind, int>(cordialInventory);

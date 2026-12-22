@@ -10,19 +10,21 @@ using Lumina.Excel.Sheets;
 namespace clib.Extensions;
 
 public static unsafe class IPlayerCharacterExtensions {
+    // porting-note(api13): CS 6966's UIState lacks GetIsAirDismountable; the signature is upstream CS' (one match on TC client 2026.11.05).
+    private static readonly delegate* unmanaged<UIState*, FFXIVClientStructs.FFXIV.Common.Math.Vector3*, byte> getIsAirDismountable
+        = (delegate* unmanaged<UIState*, FFXIVClientStructs.FFXIV.Common.Math.Vector3*, byte>)Dalamud.Game.ISigScanner.Get().ScanText("E8 ?? ?? ?? ?? 84 C0 75 24 4D 85 F6");
+
     extension(IPlayerCharacter? pc) {
         public bool Available => pc != null;
         public bool Interactable => pc?.IsTargetable ?? false;
         public bool IsMoving => get_Available(pc) && (AgentMap.Instance()->IsPlayerMoving || get_IsJumping(pc));
         public bool IsJumping => get_Available(pc) && (ICondition.Get()[ConditionFlag.Jumping] || ICondition.Get()[ConditionFlag.Jumping61] || pc?.Character->IsJumping());
-        // porting-note(api13): CS 6966's UIState has no GetIsAirDismountable at all (42 methods on
-        // the type, none matching Ground/Air/Land/Mount - checked against
-        // TC_ok/_dalamud_api13/FFXIVClientStructs.dll metadata, not a naming drift). Unknowable on
-        // this generation (upstream never rescanned it here) - B1 degrade to false, which only
-        // changes TaskBase.Dismount()'s branch choice while airborne+mounted (it will retry the
-        // ground-dismount action every frame instead of taking the air-dismount fast path; slower,
-        // not broken). TODO(api13): revisit once a rescan finds the CS 6966 equivalent.
-        public bool IsAirDismountable => false;
+        public bool IsAirDismountable {
+            get {
+                var ground = new FFXIVClientStructs.FFXIV.Common.Math.Vector3();
+                return getIsAirDismountable(UIState.Instance(), &ground) != 0;
+            }
+        }
 
         // gap-fill(api13): CanInteract copied from Jaksuhn/clib 580b450 (TaskBase.InteractUntil/OpenShop use it).
         // mirrors EventFramework.InteractWithObject

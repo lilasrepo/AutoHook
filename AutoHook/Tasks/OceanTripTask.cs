@@ -271,10 +271,6 @@ public sealed class OceanTripTask(OceanVoyage voyage, OceanTripSource source, Sy
 
     private async Task BuyScripBait() {
         using var scope = BeginScope(nameof(BuyScripBait));
-        if (OceanScripShop.TcScripShopUnavailable) { // B1(api13): scrip-exchange window needs AgentInclusionShop (absent from CS 6966)
-            Warning("Scrip exchange automation is not available on this client, skipping");
-            return;
-        }
         if (InOceanFishing)
             return;
         if (!OceanScripShop.IsUnlocked) {
@@ -298,10 +294,6 @@ public sealed class OceanTripTask(OceanVoyage voyage, OceanTripSource source, Sy
 
     private async Task SpendScrips() {
         using var scope = BeginScope(nameof(SpendScrips));
-        if (OceanScripShop.TcScripShopUnavailable) { // B1(api13): scrip-exchange window needs AgentInclusionShop (absent from CS 6966)
-            Warning("Scrip exchange automation is not available on this client, skipping");
-            return;
-        }
         if (!OceanScripShop.IsUnlocked) {
             Warning($"Scrip exchange is locked behind {OceanScripShop.QuestName(OceanScripShop.UnlockQuest)}, not spending scrips");
             return;

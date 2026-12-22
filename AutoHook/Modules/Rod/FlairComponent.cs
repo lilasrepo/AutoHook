@@ -35,10 +35,10 @@ public sealed class FlairComponent(RodFishingModule module) : RodComponent(modul
         if (player == null)
             return null;
 
-        // TODO(api13): CS 6966's Character has no LifeSkillContainer (upstream reads its ToolVfx byte to see
-        // whether Cast Light is active). No TC offset is known, so the rod-light state is reported unknown
-        // and auto Cast Light never fires; auto-sit is unaffected.
-        return null;
+        // porting-note(api13): CS 6966's Character has no LifeSkillContainer; its ToolVfx byte sits at Character + 0x196C on TC.
+        const int toolVfxOffset = 0x196C;
+        const byte fishingRodLight = 16;
+        return ((byte*)player)[toolVfxOffset] == fishingRodLight;
     }
 
     private static unsafe bool? IsSeated() {

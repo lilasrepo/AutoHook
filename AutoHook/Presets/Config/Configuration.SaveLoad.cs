@@ -21,7 +21,7 @@ public partial class Configuration {
     private static bool _savingStarted;
 
     // preset -> its standalone json
-    private static Dictionary<CustomPresetConfig, string> _presetJsonCache = new(ReferenceEqualityComparer.Instance); // porting-note(api13): `[with(x)]` is C# 14, same ctor spelled out
+    private static Dictionary<CustomPresetConfig, string> _presetJsonCache = new(ReferenceEqualityComparer.Instance); // porting-note(api13): `new(x)` is C# 14, same ctor spelled out
     private static readonly HashSet<CustomPresetConfig> _dirtyPresets = new(ReferenceEqualityComparer.Instance);
 
     private static Task _writeTask = Task.CompletedTask;

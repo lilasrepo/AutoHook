@@ -7,7 +7,7 @@ namespace AutoHook.Ui;
 
 public class SubTabAutoCast {
     // porting-note(api13): upstream uses the C# 14 collection-expression argument form
-    // `[with(14)]` (a capacity hint). The compiler this generation builds with does not accept
+    // `new(14)` (a capacity hint). The compiler this generation builds with does not accept
     // it; this is the same list with the same capacity.
     private static readonly List<BaseActionCast> _actionsAvailable = new(14);
 
