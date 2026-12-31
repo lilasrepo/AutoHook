@@ -10,7 +10,7 @@
 
     <PropertyGroup>
         <Authors>Det</Authors>
-        <Version>6.1.1.701</Version>
+        <Version>6.1.1.702</Version>
         <LangVersion>preview</LangVersion>
 		<GenerateErrorForMissingTargetingPacks>false</GenerateErrorForMissingTargetingPacks>
     </PropertyGroup>

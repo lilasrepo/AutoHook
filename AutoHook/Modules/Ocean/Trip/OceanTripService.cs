@@ -332,7 +332,8 @@ public sealed class OceanTripService : IPluginService, IDisposable {
 public static class OceanTripDependencies {
     public readonly record struct Dependency(string Name, bool Loaded);
 
-    public static Dependency Vnavmesh => new("vnavmesh", Svc.Interface.IsPluginLoaded("vnavmesh"));
+    // porting-note: MappingTheRealm offers the same calls when vnavmesh is absent, so ask for the call, not the plugin
+    public static Dependency Vnavmesh => new("vnavmesh", Svc.Interface.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady").HasFunction);
     public static Dependency Lifestream => new("Lifestream", LifestreamIPC.Get().Available);
     public static Dependency AutoRetainer => new("AutoRetainer", AutoRetainerIPC.Get().Available);
     public static Dependency AllaganTools => new("Allagan Tools", AllaganToolsIPC.Get().Available);
